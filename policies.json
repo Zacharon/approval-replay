@@ -1,0 +1,4 @@
+[
+  {"id":"SYN-STD@1","category":"routine","queue":"standard","classification":"synthetic","text":"Routine internal fulfillment reviews go to the standard queue."},
+  {"id":"SYN-URG@1","category":"urgent","queue":"rapid","classification":"synthetic","text":"Urgent internal fulfillment reviews go to the rapid queue."}
+]
