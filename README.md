@@ -8,7 +8,7 @@ Many agents must ask a person before they send, pay or change something. This is
 
 Use a test copy of your gate. The kit makes it run actions.
 
-1. See the kit work. This runs it against 22 gates that are broken on purpose, and one that is not.
+1. See the kit work. This runs it against 24 gates that are broken on purpose, and one that is not.
 
    ```sh
    python -m conformance self-test
@@ -63,12 +63,12 @@ The bundled service keeps an events table with no hash or signature. It has no w
 python -m conformance run -- python -m conformance.adapters.hitl PATH_TO_HITL_AGENT
 ```
 
-**Do the checks work?** Each check has at least one gate with that one protection removed, and must fail it for the expected reason. [All 22 were caught](conformance/results/self-test.md), and a gate with every protection passed all twelve.
+**Do the checks work?** Each check has at least one gate with that one protection removed, and must fail it for the expected reason. [All 24 were caught](conformance/results/self-test.md), and a gate with every protection passed all twelve.
 
 **What a pass does not show.**
 
 - The kit trusts the adapter. An adapter that reports the wrong effects gives a wrong result.
-- Each check tries a few cases. A pass does not show that there is no other way around the gate.
+- Each check tries a few cases, using the two actions your adapter lists. A gate that lets a third kind of action through would still pass, so list the ones that would hurt most.
 - The race check tries ten rounds with two processes. A rarer race can be missed.
 - Both gates above come from the author of this kit. No outside gate has been tested yet.
 - Each result page compares the gate's records with the fields in an [IETF draft for agent action receipts](https://www.ietf.org/archive/id/draft-sahu-agent-action-receipts-01.txt). That is a mapping. It is not compliance with the draft, and it is not certification.

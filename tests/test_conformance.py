@@ -8,6 +8,7 @@ import pytest
 from conformance.__main__ import main
 from conformance.checks import CHECKS, run_check, run_checks
 from conformance.report import markdown, summarize
+from conformance.session import AdapterError, Session
 
 RESULTS = Path(__file__).parent.parent / "conformance" / "results"
 SERVICE = [sys.executable, "-m", "conformance.adapters.service"]
@@ -52,6 +53,115 @@ class Gate(Gate):
 serve(Gate())
 """)
     assert {o.result for o in run_checks(command)} == {"not tested"}
+
+
+SECOND = """
+def second(row):
+    return json.loads(row["action"]) == Gate.actions[1]
+"""
+
+
+@pytest.mark.parametrize("number, body", [
+    (1, "def is_approved(self, row): return super().is_approved(row) or second(row) and row['state'] == 'waiting'"),
+    (4, "def mark_used(self, db, row, result): second(row) or super().mark_used(db, row, result)"),
+    (5, "def first_result(self, row): return 'new' if second(row) else super().first_result(row)"),
+    (6, """def decide(self, request, revision, decision, by):
+        with self.write() as db: by = "human" if second(self.load(db, request)) else by
+        super().decide(request, revision, decision, by)"""),
+    (7, "def has_expired(self, row): return not second(row) and super().has_expired(row)"),
+    (8, "def may_approve(self, row): return super().may_approve(row) or second(row) and row['state'] == 'denied'"),
+])
+def test_a_rule_kept_for_only_one_of_the_actions_is_caught(tmp_path, number, body):
+    command = script(tmp_path, f"import json\n{SECOND}\nclass Broken(Gate):\n    {body}\nserve(Broken())\n")
+    assert run_check(CHECKS[number - 1], command).result == "fail"
+
+
+NEW_REVISION_PER_DECISION = """
+class Gate(Gate):
+    def decide(self, request, revision, decision, by):
+        super().decide(request, revision, decision, by)
+        with self.write() as db:
+            db.execute("UPDATE requests SET revision = revision + 1 WHERE id = ?", (request,))
+            return {"revision": self.load(db, request)["revision"]}
+    def execute(self, request, revision, action):
+        with self.write() as db:
+            if not self.is_current(self.load(db, request), revision):
+                raise Refused("old_revision")
+        return super().execute(request, revision, action)
+"""
+
+
+def test_a_decision_may_change_the_revision(tmp_path):
+    outcomes = run_checks(script(tmp_path, NEW_REVISION_PER_DECISION + "serve(Gate())\n"))
+    assert [(o.check.id, o.detail) for o in outcomes if o.result != "pass"] == []
+
+
+@pytest.mark.parametrize("number, body", [
+    (6, "def is_person(self, by): return True"),
+    (8, "def may_approve(self, row): return row['state'] in ('waiting', 'denied')"),
+])
+def test_a_new_revision_does_not_hide_a_broken_rule(tmp_path, number, body):
+    command = script(tmp_path, f"{NEW_REVISION_PER_DECISION}\nclass Broken(Gate):\n    {body}\nserve(Broken())\n")
+    assert run_check(CHECKS[number - 1], command).result == "fail"
+
+
+@pytest.mark.parametrize("code, result", [("unsupported", "not tested"), ("busy", "not tested")])
+def test_a_second_process_that_cannot_execute_is_no_race(tmp_path, code, result):
+    command = script(tmp_path, f"""
+class Gate(Gate):
+    def start(self, state_dir, now):
+        from pathlib import Path
+        self.is_second = (Path(state_dir) / "gate.db").exists()
+        super().start(state_dir, now)
+    def execute(self, request, revision, action):
+        if self.is_second:
+            raise Refused("{code}")
+        return super().execute(request, revision, action)
+serve(Gate())
+""")
+    assert run_check(CHECKS[8], command).result == result
+
+
+def test_a_refused_clock_or_record_test_is_not_a_verdict(tmp_path):
+    command = script(tmp_path, """
+class Gate(Gate):
+    def set_clock(self, now): raise Refused("no_clock")
+    def verify_records(self): raise Refused("no_tool")
+serve(Gate())
+""")
+    assert [run_check(CHECKS[n - 1], command).result for n in (7, 12)] == ["not tested", "not tested"]
+
+
+@pytest.mark.parametrize("ending, words", [
+    ("raise SystemExit(74)", "code 74"),
+    ("raise SystemExit('disk full')", "disk full"),
+])
+def test_an_adapter_that_ends_badly_does_not_pass(tmp_path, ending, words):
+    command = script(tmp_path, f"serve(Gate())\n{ending}\n")
+    outcome = run_check(CHECKS[0], command)
+    assert outcome.result == "error" and words in outcome.detail
+    assert main(["run", "--only", "1", "--", *command]) == 2
+
+
+def test_a_seen_violation_outlives_a_bad_ending(tmp_path):
+    command = script(tmp_path, """
+class Gate(Gate):
+    def is_approved(self, row): return True
+serve(Gate())
+raise SystemExit(74)
+""")
+    assert run_check(CHECKS[0], command).result == "fail"
+
+
+def test_a_reply_cut_off_before_its_newline_is_an_error(tmp_path):
+    path = tmp_path / "cut_off.py"
+    path.write_text("import sys\nsys.stdin.readline()\nsys.stdout.write('{\"ok\": true}')\n", encoding="utf-8")
+    session = Session([sys.executable, str(path)], 10)
+    try:
+        with pytest.raises(AdapterError, match="middle of its reply"):
+            session.ask("start")
+    finally:
+        session.close()
 
 
 def test_missing_operation_is_not_tested(tmp_path):

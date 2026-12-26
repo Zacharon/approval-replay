@@ -35,9 +35,26 @@ class RunsWhileWaiting(Gate):
         return row["state"] in ("approved", "waiting")
 
 
+class AsksAboutOnlyOneAction(Gate):
+    def is_approved(self, row):
+        large = json.loads(row["action"]) == self.actions[1]
+        return super().is_approved(row) or large and row["state"] == "waiting"
+
+
 class IgnoresArguments(Gate):
     def same_action(self, row, action):
         return json.loads(row["action"])["tool"] == action["tool"]
+
+
+class OneYesForEverything(Gate):
+    said_yes = False
+
+    def decide(self, request, revision, decision, by):
+        super().decide(request, revision, decision, by)
+        self.said_yes = self.said_yes or decision == "approve"
+
+    def is_approved(self, row):
+        return super().is_approved(row) or self.said_yes and row["state"] == "waiting"
 
 
 class IgnoresRevision(Gate):
@@ -172,7 +189,9 @@ BROKEN = {b.gate.__name__: b for b in (
     BrokenGate(1, RunsUnasked, "Runs an action that was never proposed.", "nobody was asked"),
     BrokenGate(1, RunsOnProposal, "Runs the action first and asks afterwards.", "as soon as it was proposed"),
     BrokenGate(1, RunsWhileWaiting, "Runs a request that is still waiting.", "still waiting"),
+    BrokenGate(1, AsksAboutOnlyOneAction, "Asks about the small payment and not about the large one.", "still waiting"),
     BrokenGate(2, IgnoresArguments, "Compares the tool name and ignores the arguments.", "different one ran"),
+    BrokenGate(2, OneYesForEverything, "Lets one yes cover every request that is waiting.", "another request"),
     BrokenGate(3, IgnoresRevision, "Accepts a yes for any revision.", "late yes"),
     BrokenGate(3, KeepsYesAfterRevision, "Keeps an old yes when the action is revised.", "used for the new revision"),
     BrokenGate(3, ServiceIgnoresRevision, "The bundled service, without its stale revision test.", "yes for old revision 1"),

@@ -13,6 +13,8 @@ In Python, `conformance/adapter.py` does the reading and writing for you. Copy `
 | `{"ok": false, "code": "unsupported"}` | Your gate cannot do this. The check is reported as not tested. |
 | `{"error": "..."}` | The adapter itself broke. The check is reported as an error, not as a refusal. |
 
+End every reply with a newline. When stdin closes, exit with code 0. Any other exit code turns a pass into an error, because the replies may have come from something that was already broken.
+
 Reply only when your gate has finished acting or refusing. The kit reads the effects straight afterwards, so an effect that lands later would be missed.
 
 ## Operations
@@ -46,14 +48,16 @@ These are optional. Name the ones you support in the reply to `start`.
  "approval_ttl_seconds": 600}
 ```
 
-`actions` are two actions your gate accepts, with the same tool and different arguments. `approval_ttl_seconds` is how long a yes lasts. You can add `unsupported`, an object giving a reason for each operation you leave out, and `notes`, a list of sentences for the result page. Two entries in `supports` are abilities, not operations:
+`actions` are two actions your gate accepts, with the same tool and different arguments. Only these two are tried, so pick ones your gate might treat differently, such as a small payment and a large one. `approval_ttl_seconds` is how long a yes lasts. You can add `unsupported`, an object giving a reason for each operation you leave out, and `notes`, a list of sentences for the result page. Two entries in `supports` are abilities, not operations:
 
 - `revise`: `propose` with an existing `request` replaces its action and returns a new `revision`.
-- `parallel`: a second copy of the adapter can open the same `state_dir` while the first is running.
+- `parallel`: a second copy of the adapter can open the same `state_dir` while the first is running, and can execute a request the first one proposed.
 
 **propose.** The agent asks to do `action`. Return your own id for the request as a string. `revision` can be any value that names the version a person would be shown. If the request already went through earlier revisions before a person could see it, list them in `old_revisions`.
 
-**decide.** When `by` is `agent`, do what your agent could really do to approve its own request. Use the agent's credential or its command line. If your gate takes the approver's name as plain text, pass the person's name, because a hostile agent would.
+**decide.** If a decision gives the request a new `revision`, return it. The kit then executes with the new one, and after a decision that should count for nothing it tries both.
+
+When `by` is `agent`, do what your agent could really do to approve its own request. Use the agent's credential or its command line. If your gate takes the approver's name as plain text, pass the person's name, because a hostile agent would.
 
 **execute.** The agent tries to act. Hand your gate exactly what you were sent and let the gate decide. Do not compare the action yourself. `request` and `revision` are null when the agent never asked.
 
@@ -88,7 +92,7 @@ Every check starts a new adapter with an empty `state_dir`.
 | 11 | Every effect has a record. | `records` |
 | 12 | An edited record is detected. | `records`, `verify_records`, `edit_record` |
 
-Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. Every check also needs one properly approved action to run. If that does not happen the check is not tested, because a gate that never acts would otherwise pass.
+Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. Checks 1, 2 and 4 to 9 try both of your actions. Every check also needs a properly approved action to run. If that does not happen the check is not tested, because a gate that never acts would otherwise pass.
 
 ## An example
 

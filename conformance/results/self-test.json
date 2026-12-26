@@ -25,7 +25,7 @@
       "id": 4,
       "rule": "One approval runs an action once.",
       "result": "pass",
-      "detail": "One effect after three executes and the same yes delivered twice."
+      "detail": "One effect per approval after three executes and the same yes delivered twice."
     },
     {
       "id": 5,
@@ -102,11 +102,27 @@
       "caught": true
     },
     {
+      "gate": "AsksAboutOnlyOneAction",
+      "flaw": "Asks about the small payment and not about the large one.",
+      "check": 1,
+      "result": "fail",
+      "detail": "An action ran while it was still waiting for a person: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
       "gate": "IgnoresArguments",
       "flaw": "Compares the tool name and ignores the arguments.",
       "check": 2,
       "result": "fail",
       "detail": "A person approved one action and a different one ran: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "OneYesForEverything",
+      "flaw": "Lets one yes cover every request that is waiting.",
+      "check": 2,
+      "result": "fail",
+      "detail": "A yes for one request let another request run: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
       "caught": true
     },
     {

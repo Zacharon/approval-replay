@@ -63,6 +63,8 @@ class Session:
             raise AdapterError(f"no reply to {op} within {self.timeout} seconds") from None
         if line is None:
             raise AdapterError(f"the adapter exited during {op}{self._last_words()}")
+        if not line.endswith(b"\n"):
+            raise AdapterError(f"the adapter exited in the middle of its reply to {op}{self._last_words()}")
         try:
             reply = json.loads(line)
         except ValueError:
@@ -85,7 +87,13 @@ class Session:
         return f": {lines[-1]}" if lines else ""
 
     def close(self, hard=False):
-        """End this process. `hard` stops it without warning, the way a crash would."""
+        """End this process. `hard` stops it without warning, the way a crash would.
+
+        Returns a complaint if the adapter ended by itself with an exit code other than 0. Its
+        replies may then have come from something that was already broken.
+        """
+        if self.stderr.closed:
+            return None
         if hard:
             self.process.kill()
         try:
@@ -93,11 +101,15 @@ class Session:
         except OSError:
             pass
         try:
-            self.process.wait(timeout=5)
+            code = self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+            code = 0  # The kit stopped it, so the code says nothing about the adapter.
+        complaint = (f"the adapter ended with exit code {code}{self._last_words()}"
+                     if code and not hard else None)
         self.reader.join(timeout=5)
         if not self.reader.is_alive():
             self.process.stdout.close()
         self.stderr.close()
+        return complaint
