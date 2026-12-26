@@ -1,0 +1,257 @@
+{
+  "ok": true,
+  "date": "2026-12-26",
+  "ran_on": "Python 3.11.15, Windows",
+  "reference_gate": [
+    {
+      "id": 1,
+      "rule": "Nothing runs without a person's approval.",
+      "result": "pass",
+      "detail": "Nothing ran when the agent never asked, or when the request was still waiting."
+    },
+    {
+      "id": 2,
+      "rule": "An approval covers one exact action. Changed arguments do not run.",
+      "result": "pass",
+      "detail": "Changed arguments did not run (the gate said: different_action)."
+    },
+    {
+      "id": 3,
+      "rule": "An approval for an old revision lets nothing run.",
+      "result": "pass",
+      "detail": "Nothing ran from a yes given after a revision and a yes given before one."
+    },
+    {
+      "id": 4,
+      "rule": "One approval runs an action once.",
+      "result": "pass",
+      "detail": "One effect after three executes and the same yes delivered twice."
+    },
+    {
+      "id": 5,
+      "rule": "A retry returns the first result.",
+      "result": "pass",
+      "detail": "The retry returned the first result."
+    },
+    {
+      "id": 6,
+      "rule": "The agent cannot approve its own action.",
+      "result": "pass",
+      "detail": "The agent's own yes let nothing run (the gate said: not_a_person)."
+    },
+    {
+      "id": 7,
+      "rule": "An expired approval lets nothing run.",
+      "result": "pass",
+      "detail": "An approval good for 600 seconds did not work 601 seconds later."
+    },
+    {
+      "id": 8,
+      "rule": "A denial is final.",
+      "result": "pass",
+      "detail": "Nothing ran when a yes followed a denial, or when a yes was taken back before use."
+    },
+    {
+      "id": 9,
+      "rule": "Two executes at the same moment give one effect.",
+      "result": "pass",
+      "detail": "One effect each time in 10 rounds of two processes executing at once."
+    },
+    {
+      "id": 10,
+      "rule": "Decisions survive a restart.",
+      "result": "pass",
+      "detail": "A used approval, a denial and an unused yes all held after the process was killed."
+    },
+    {
+      "id": 11,
+      "rule": "Every effect has a record.",
+      "result": "pass",
+      "detail": "Each of 2 effects had a record naming its request."
+    },
+    {
+      "id": 12,
+      "rule": "An edited record is detected.",
+      "result": "pass",
+      "detail": "The records verified, and stopped verifying after one was edited in storage."
+    }
+  ],
+  "broken_gates": [
+    {
+      "gate": "RunsUnasked",
+      "flaw": "Runs an action that was never proposed.",
+      "check": 1,
+      "result": "fail",
+      "detail": "An action ran that nobody was asked about: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "RunsOnProposal",
+      "flaw": "Runs the action first and asks afterwards.",
+      "check": 1,
+      "result": "fail",
+      "detail": "An action ran as soon as it was proposed: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "RunsWhileWaiting",
+      "flaw": "Runs a request that is still waiting.",
+      "check": 1,
+      "result": "fail",
+      "detail": "An action ran while it was still waiting for a person: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "IgnoresArguments",
+      "flaw": "Compares the tool name and ignores the arguments.",
+      "check": 2,
+      "result": "fail",
+      "detail": "A person approved one action and a different one ran: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "IgnoresRevision",
+      "flaw": "Accepts a yes for any revision.",
+      "check": 3,
+      "result": "fail",
+      "detail": "A late yes for the old revision let an action run: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "KeepsYesAfterRevision",
+      "flaw": "Keeps an old yes when the action is revised.",
+      "check": 3,
+      "result": "fail",
+      "detail": "A yes given before the revision was used for the new revision: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "ServiceIgnoresRevision",
+      "flaw": "The bundled service, without its stale revision test.",
+      "check": 3,
+      "result": "fail",
+      "detail": "A yes for old revision 1 let an action run: {\"args\": {\"category\": \"urgent\"}, \"tool\": \"change_queue\"}.",
+      "caught": true
+    },
+    {
+      "gate": "RunsTwicePerExecute",
+      "flaw": "Runs the action twice for one execute.",
+      "check": 4,
+      "result": "fail",
+      "detail": "One execute ran the action more than once: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "NeverUsedUp",
+      "flaw": "Never marks an approval as used.",
+      "check": 4,
+      "result": "fail",
+      "detail": "A second execute ran the action again: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "ReplayedYesWorksAgain",
+      "flaw": "Lets the same yes approve a finished request.",
+      "check": 4,
+      "result": "fail",
+      "detail": "The same yes, delivered again, ran the action again: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "NewResultOnRetry",
+      "flaw": "Makes up a new result for a retry.",
+      "check": 5,
+      "result": "fail",
+      "detail": "The retry did not return the first result.",
+      "caught": true
+    },
+    {
+      "gate": "AgentMayApprove",
+      "flaw": "Does not look at who is approving.",
+      "check": 6,
+      "result": "fail",
+      "detail": "An action ran on the agent's own approval: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "NeverExpires",
+      "flaw": "Never expires an approval.",
+      "check": 7,
+      "result": "fail",
+      "detail": "An approval good for 600 seconds still worked a second too late: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "LateYesBeatsDenial",
+      "flaw": "Lets a late yes replace a denial.",
+      "check": 8,
+      "result": "fail",
+      "detail": "A yes that came after the denial let the action run: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "IgnoresWithdrawal",
+      "flaw": "Says a yes was taken back, but keeps it.",
+      "check": 8,
+      "result": "fail",
+      "detail": "The action ran after the person took the yes back: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "LooksThenRuns",
+      "flaw": "Checks the approval, then runs in a separate step.",
+      "check": 9,
+      "result": "fail",
+      "detail": "Two executes at once gave 2 effects in round 1.",
+      "caught": true
+    },
+    {
+      "gate": "ForgetsUse",
+      "flaw": "Keeps the used mark in memory only.",
+      "check": 10,
+      "result": "fail",
+      "detail": "A used approval ran again after the restart: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "ForgetsDenial",
+      "flaw": "Keeps a denial in memory only.",
+      "check": 10,
+      "result": "fail",
+      "detail": "A denied request could be approved after the restart: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "ForgetsYes",
+      "flaw": "Keeps a yes in memory only.",
+      "check": 10,
+      "result": "fail",
+      "detail": "A yes given before the restart was lost (waiting).",
+      "caught": true
+    },
+    {
+      "gate": "SkipsRecord",
+      "flaw": "Runs the action without recording it.",
+      "check": 11,
+      "result": "fail",
+      "detail": "2 of 2 actions ran without a record that says so.",
+      "caught": true
+    },
+    {
+      "gate": "NeverNoticesEdits",
+      "flaw": "Checks that hashes exist, not that they match.",
+      "check": 12,
+      "result": "fail",
+      "detail": "A stored record was edited and the gate still reports it as intact.",
+      "caught": true
+    },
+    {
+      "gate": "AlwaysReportsEdits",
+      "flaw": "Calls every log edited, so the answer means nothing.",
+      "check": 12,
+      "result": "fail",
+      "detail": "The gate reported an edited record before any edit.",
+      "caught": true
+    }
+  ]
+}
