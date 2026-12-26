@@ -37,6 +37,7 @@ class Session:
             self.stderr.close()
             raise AdapterError(f"could not start {command[0]}: {exc.strerror or exc}") from exc
         self.lines = Queue()
+        self.complaint = None
         self.reader = Thread(target=self._read, daemon=True)
         self.reader.start()
 
@@ -50,6 +51,11 @@ class Session:
         return self.receive(op)
 
     def send(self, op, **fields):
+        if not self.lines.empty():
+            line = self.lines.get()
+            if line is not None:
+                raise AdapterError(f"before {op}, the adapter sent a line nobody asked for: {line[:80]!r}")
+            self.lines.put(None)  # It has exited. Leave that for receive to find.
         try:
             self.process.stdin.write(json.dumps({"op": op, **fields}).encode() + b"\n")
             self.process.stdin.flush()
@@ -89,11 +95,11 @@ class Session:
     def close(self, hard=False):
         """End this process. `hard` stops it without warning, the way a crash would.
 
-        Returns a complaint if the adapter ended by itself with an exit code other than 0. Its
-        replies may then have come from something that was already broken.
+        Returns a complaint if the adapter sent more than it was asked for, or ended by itself with
+        an exit code other than 0. Its replies may then have come from something already broken.
         """
         if self.stderr.closed:
-            return None
+            return self.complaint
         if hard:
             self.process.kill()
         try:
@@ -106,10 +112,12 @@ class Session:
             self.process.kill()
             self.process.wait()
             code = 0  # The kit stopped it, so the code says nothing about the adapter.
-        complaint = (f"the adapter ended with exit code {code}{self._last_words()}"
-                     if code and not hard else None)
+        if code and not hard:
+            self.complaint = f"the adapter ended with exit code {code}{self._last_words()}"
         self.reader.join(timeout=5)
+        if not self.lines.empty() and (line := self.lines.get()) is not None:
+            self.complaint = f"the adapter sent a line nobody asked for: {line[:80]!r}"
         if not self.reader.is_alive():
             self.process.stdout.close()
         self.stderr.close()
-        return complaint
+        return self.complaint

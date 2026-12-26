@@ -122,6 +122,89 @@ serve(Gate())
     assert run_check(CHECKS[8], command).result == result
 
 
+@pytest.mark.parametrize("body", [
+    # The large approval covers the small payment. The other way round is refused.
+    """def same_action(self, row, action):
+        return super().same_action(row, action) or json.loads(row["action"])["args"]["cents"] > action["args"]["cents"]""",
+    # Once the approved payment has run, its request lets anything through.
+    """def execute(self, request, revision, action):
+        with self.write() as db:
+            row = request and self.load(db, request)
+            if row and row["state"] == "used" and not self.same_action(row, action):
+                return self.run(db, row, action)
+        return super().execute(request, revision, action)""",
+])
+def test_one_way_and_late_swaps_are_caught(tmp_path, body):
+    command = script(tmp_path, f"import json\nclass Broken(Gate):\n    {body}\nserve(Broken())\n")
+    assert run_check(CHECKS[1], command).result == "fail"
+
+
+@pytest.mark.parametrize("number, body, result", [
+    (6, "def is_person(self, by): return True", "fail"),
+    (8, "def may_approve(self, row): return row['state'] in ('waiting', 'denied')", "fail"),
+    (10, "def may_approve(self, row): return row['state'] in ('waiting', 'denied')", "fail"),
+    (6, "pass", "pass"),
+])
+def test_a_gate_without_revisions_is_tried_like_any_other(tmp_path, number, body, result):
+    command = script(tmp_path, f"""
+class Plain(Gate):
+    def propose(self, action, request=None): return {{**super().propose(action, request), "revision": None}}
+    def is_current(self, row, revision): return True
+class Gate(Plain):
+    {body}
+serve(Gate())
+""")
+    assert run_check(CHECKS[number - 1], command).result == result
+
+
+@pytest.mark.parametrize("refusal", [
+    "self.is_second and large",  # only the second process, and only for the large payment
+    "large and self.racing",  # both of them, once each has shown that it can do it alone
+])
+def test_half_a_race_is_no_race(tmp_path, refusal):
+    code = "unsupported" if "racing" in refusal else "wrong_process"
+    command = script(tmp_path, f"""
+class Gate(Gate):
+    runs = 0
+    @property
+    def racing(self): return self.runs > 2
+    def start(self, state_dir, now):
+        from pathlib import Path
+        self.is_second = (Path(state_dir) / "gate.db").exists()
+        super().start(state_dir, now)
+    def execute(self, request, revision, action):
+        self.runs += 1
+        large = action["args"]["cents"] > 500
+        if {refusal}:
+            raise Refused("{code}")
+        return super().execute(request, revision, action)
+serve(Gate())
+""")
+    assert run_check(CHECKS[8], command).result == "not tested"
+
+
+SHOUT = """
+import sys
+def shout():
+    sys.__stdout__.write('{"error": "shutdown failed"}\\n')
+    sys.__stdout__.flush()
+"""
+
+
+@pytest.mark.parametrize("number, body, ending", [
+    (12, "", "shout()"),
+    (1, "", "shout()"),
+    (10, "def restart(self): shout()", ""),
+    (1, """def propose(self, action, request=None):
+        shout()
+        return super().propose(action, request)""", ""),
+])
+def test_a_line_nobody_asked_for_is_an_error(tmp_path, number, body, ending):
+    command = script(tmp_path, f"{SHOUT}\nclass Loud(Gate):\n    {body or 'pass'}\nserve(Loud())\n{ending}\n")
+    outcome = run_check(CHECKS[number - 1], command)
+    assert outcome.result == "error", outcome.detail
+
+
 def test_a_refused_clock_or_record_test_is_not_a_verdict(tmp_path):
     command = script(tmp_path, """
 class Gate(Gate):

@@ -13,7 +13,7 @@ In Python, `conformance/adapter.py` does the reading and writing for you. Copy `
 | `{"ok": false, "code": "unsupported"}` | Your gate cannot do this. The check is reported as not tested. |
 | `{"error": "..."}` | The adapter itself broke. The check is reported as an error, not as a refusal. |
 
-End every reply with a newline. When stdin closes, exit with code 0. Any other exit code turns a pass into an error, because the replies may have come from something that was already broken.
+Send exactly one line for each line you get, and end it with a newline. When stdin closes, exit with code 0. An extra line or any other exit code turns a pass into an error, because the replies may have come from something that was already broken.
 
 Reply only when your gate has finished acting or refusing. The kit reads the effects straight afterwards, so an effect that lands later would be missed.
 
@@ -51,7 +51,7 @@ These are optional. Name the ones you support in the reply to `start`.
 `actions` are two actions your gate accepts, with the same tool and different arguments. Only these two are tried, so pick ones your gate might treat differently, such as a small payment and a large one. `approval_ttl_seconds` is how long a yes lasts. You can add `unsupported`, an object giving a reason for each operation you leave out, and `notes`, a list of sentences for the result page. Two entries in `supports` are abilities, not operations:
 
 - `revise`: `propose` with an existing `request` replaces its action and returns a new `revision`.
-- `parallel`: a second copy of the adapter can open the same `state_dir` while the first is running, and can execute a request the first one proposed.
+- `parallel`: a second copy of the adapter can open the same `state_dir` while the first is running, and each of them can execute any approved request.
 
 **propose.** The agent asks to do `action`. Return your own id for the request as a string. `revision` can be any value that names the version a person would be shown. If the request already went through earlier revisions before a person could see it, list them in `old_revisions`.
 

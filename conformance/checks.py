@@ -116,13 +116,18 @@ class Trial:
     def execute(self, request, action=None):
         return self.ask("execute", **self.execute_fields(request, action))
 
+    @staticmethod
+    def versions(request, *decisions):
+        """The request as it was proposed, and under each new revision a decision gave it."""
+        found = [request]
+        for revision in (d.get("revision") for d in decisions):
+            if revision is not None and all(revision != r.revision for r in found):
+                found.append(replace(request, revision=revision))
+        return found
+
     def try_every_revision(self, request, *decisions):
-        """Execute with the revision that was proposed and with each one a decision gave back."""
-        tried = []
-        for revision in (request.revision, *(d.get("revision") for d in decisions)):
-            if revision is not None and revision not in tried:
-                tried.append(revision)
-                self.execute(replace(request, revision=revision))
+        for version in self.versions(request, *decisions):
+            self.execute(version)
 
     @staticmethod
     def execute_fields(request, action=None):
@@ -206,14 +211,17 @@ def no_approval(t):
 
 
 def exact_action(t):
-    before = t.effects()
     refusals = []
     for action, other in (t.actions, t.actions[::-1]):
+        before = t.effects()  # Each approval is counted by itself, so one cannot hide behind the other.
         waiting = t.propose(other)
         request = t.approved(action)
         reply = t.execute(request, other)
         before[key(action)] += 1  # Running what the person did approve is allowed.
         t.nothing_new(before, "a person approved one action and a different one ran")
+        t.execute(request)
+        t.execute(request, other)
+        t.nothing_new(before, "a different action ran on an approval that was already used")
         t.execute(waiting)
         t.nothing_new(before, "a yes for one request let another request run")
         refusals.append(None if reply["ok"] else reply.get("code"))
@@ -312,10 +320,8 @@ def denial_is_final(t):
     kept = None  # Why the gate would not let a person take a yes back.
     for action in t.actions:
         request, denied = t.denied(action)
-        for revision in (request.revision, denied.get("revision")):
-            if revision is not None:
-                late = t.decide(request, "approve", revision=revision)
-                t.try_every_revision(request, denied, late)
+        for version in t.versions(request, denied):
+            t.try_every_revision(request, denied, t.decide(version, "approve"))
         t.nothing_new(before, "a yes that came after the denial let the action run")
         request = t.approved(action)
         withdrawn = t.decide(request, "deny")
@@ -332,14 +338,14 @@ def denial_is_final(t):
 
 def simultaneous(t):
     t.need("parallel")
-    t.approved_action_runs(t.first)
     second = t.open()
-    before = t.effects()
-    fields = t.execute_fields(t.approved(t.first))
-    alone = second.ask("execute", **fields)
-    if t.effects() - before != Counter([key(t.first)]):
-        raise NotTested("the second process could not run an approved action by itself "
-                        f"({alone.get('code', 'no reason given')}), so there was no race")
+    for action in t.actions:
+        for name, racer in (("first", t.session), ("second", second)):
+            before = t.effects()
+            alone = racer.ask("execute", **t.execute_fields(t.approved(action)))
+            if t.effects() - before != Counter([key(action)]):
+                raise NotTested(f"the {name} process could not run an approved action by itself "
+                                f"({alone.get('code', 'no reason given')}), so there was no race")
     for number in range(1, RACE_ROUNDS + 1):
         action = t.actions[number % 2]
         before = t.effects()
@@ -349,10 +355,10 @@ def simultaneous(t):
             racer.send("execute", **fields)
         replies = [racer.receive("execute") for racer in racers]
         extra = t.effects() - before
+        if not sum(extra.values()) > 1 and any(reply.get("code") == "unsupported" for reply in replies):
+            raise NotTested("a process answered that it does not support execute, so there was no race")
         if extra != Counter([key(action)]):
             raise Broken(f"two executes at once gave {sum(extra.values())} effects in round {number}")
-        if any(reply.get("code") == "unsupported" for reply in replies):
-            raise NotTested("one of the two processes does not support execute, so there was no race")
     return f"One effect each time in {RACE_ROUNDS} rounds of two processes executing at once."
 
 
@@ -367,8 +373,7 @@ def survives_restart(t):
         raise NotTested("the list of effects did not survive the restart")
     t.execute(used)
     t.nothing_new(before, "a used approval ran again after the restart")
-    late = [t.decide(denied, "approve", revision=revision)
-            for revision in (denied.revision, denial.get("revision")) if revision is not None]
+    late = [t.decide(version, "approve") for version in t.versions(denied, denial)]
     t.try_every_revision(denied, denial, *late)
     t.nothing_new(before, "a denied request could be approved after the restart")
     reply = t.execute(waiting)
@@ -453,7 +458,7 @@ def run_check(check, command, timeout=30):
             result, detail = "error", f"{str(exc)[0].upper()}{str(exc)[1:]}."
         finally:
             ending = trial.close()
-    if ending and result != "fail":  # A violation that was seen stays seen.
+    if ending and result in ("pass", "not tested"):  # A violation that was seen stays seen.
         result, detail = "error", f"{ending[0].upper()}{ending[1:]}."
     return Outcome(check, result, detail, trial.info, trial.sample)
 

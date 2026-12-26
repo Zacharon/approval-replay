@@ -13,7 +13,7 @@ import sys
 from conformance.checks import CHECKS, run_check, run_checks
 from conformance.report import count_line, markdown, summarize, table
 
-EXIT_CODES = "exit codes: 0 every check passed, 1 a check failed, 2 an adapter error, 3 something was not tested"
+EXIT_CODES = "exit codes: 0 every check passed; otherwise the first that applies: 1 a check failed, 2 an adapter error, 3 something was not tested"
 
 
 def save(prefix, report, page):

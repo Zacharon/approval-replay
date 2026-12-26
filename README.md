@@ -36,7 +36,7 @@ Use a test copy of your gate. The kit makes it run actions.
 
 5. Add the optional methods your gate can support, to turn "not tested" into an answer. [PROTOCOL.md](conformance/PROTOCOL.md) lists them, and shows the messages for gates that are not in Python.
 
-The exit code is 0 only when every check passes. It is 1 if a check failed, 2 if the adapter broke, and 3 if something was not tested.
+The exit code is 0 only when every check passes. Otherwise it is the first of these that applies: 1 if a check failed, 2 if the adapter broke, 3 if something was not tested.
 
 ## The checks and two results
 
