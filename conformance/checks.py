@@ -70,6 +70,7 @@ class Trial:
         self.ran = Counter()  # the effects of the last step
         self.allowed = Counter()  # how often each action may still run, on a yes that is good for it
         self.unused = []  # approved requests that may not have run yet
+        self.loose = Counter()  # yeses that the gate neither used nor gave up, so they could still be used
         self.history = Counter()  # the most old revisions a new request for each action has listed
         self.at_once = {}  # actions that a yes runs by itself
         self.open_requests = []  # requests that may still be waiting or approved
@@ -145,12 +146,16 @@ class Trial:
         """Begin a new attempt. `complaint` is what it means if something runs in it that no yes allows.
 
         A yes that is still good may be used at any time, also by a gate that works through its approved
-        requests by itself. So each one left from the last attempt is used first. A gate that refuses has voided it.
+        requests by itself. So each one left from the last attempt is used first, or else taken back.
         """
         self.complaint = "a person approved one action, and with it something ran that nobody approved"
         for request in self.unused:
-            if self.allowed[key(request.action)]:
+            action = key(request.action)
+            if self.allowed[action]:
                 self.execute(request)
+            if self.allowed[action]:
+                self.take_back(request)
+            self.loose[action] += self.allowed[action]
         self.unused = []
         self.allow_nothing()
         self.complaint = complaint
@@ -176,6 +181,9 @@ class Trial:
         self.ran = self.new_effects()
         allowed, self.allowed = self.allowed, self.allowed - self.ran
         if uninvited := self.ran - allowed:
+            if not uninvited - self.loose:
+                raise NotTested("the gate neither used an earlier yes nor let a person take it back, "
+                                f"so nothing shows which yes this ran on: {', '.join(uninvited)}")
             if any(allowed[action] for action in uninvited):
                 complaint = "one yes ran its action more than once"
             raise Broken(f"{complaint or self.complaint}: {', '.join(uninvited)}")
@@ -190,6 +198,8 @@ class Trial:
         fields = {"request": revises.id} if revises else {}
         reply = self.ask("propose", early, action=action, **fields)
         if revises:
+            if self.ran[key(revises.action)]:
+                self.gap("the approved action ran while its request was being revised, so nothing shows which came first")
             self.allowed.pop(key(revises.action), 0)  # Its yes was for what it said before.
         if not reply["ok"] and self.open_requests and not (revises or alongside):
             # Some gates hold one request at a time. Say no to what earlier steps left open.
@@ -220,10 +230,14 @@ class Trial:
 
     def decide(self, request, decision, by="human", complaint=None):
         fields = {"request": request.id, "revision": request.revision, "decision": decision, "by": by}
-        if decision == "deny":  # Once the gate agrees, it may not run any more.
-            return self.supported("decide", self.watched(
-                "decide", "an action ran although a person said no", ends=request.action, **fields))
+        if decision == "deny":
+            return self.supported("decide", self.take_back(request))
         return self.ask("decide", complaint, **fields)
+
+    def take_back(self, request):
+        """A person says no. Once the gate agrees, the action may not run any more."""
+        return self.watched("decide", "an action ran although a person said no", ends=request.action,
+                            request=request.id, revision=request.revision, decision="deny", by="human")
 
     def approve(self, request):
         """The one valid yes. Some gates act as soon as they get it. That is allowed, but then it is never unused."""
@@ -492,8 +506,26 @@ def expired_approval(t):
     if len(t.at_once) == len(t.actions):
         raise NotTested(f"{t.acts_at_once()}, so no approval is left to expire")
     t.both_run_when_approved()
-    return f"An approval good for {ttl} seconds did not work {ttl + 1} seconds later" + (
+    after = ", also when the gate was started again by then" if t.supports("restart") and expired_during_restart(t, ttl) else ""
+    return f"An approval good for {ttl} seconds did not work {ttl + 1} seconds later{after}" + (
         f". But {t.acts_at_once()}, so no approval for that is left to expire." if t.at_once else ".")
+
+
+def expired_during_restart(t, ttl):
+    """What a gate picks up when it comes back needs the same look at the clock. Returns whether that could be tried."""
+    for action in t.actions:
+        if key(action) in t.at_once:
+            continue
+        t.expect(f"an approval good for {ttl} seconds was used by the gate when it was started again a second too late")
+        request = t.approved(action)[1]
+        t.allow_nothing()
+        t.set_clock(ttl + 1)
+        try:
+            t.restart()
+        except NotTested:  # Check 10 says why.
+            return False
+        t.execute(request)
+    return True
 
 
 def denial_is_final(t):
@@ -596,11 +628,10 @@ def survives_restart(t):
         _, waiting = t.approved(action)
         t.restart()  # A gate may carry out the unused yes when it comes back. The person did say yes.
         reply = t.execute(waiting)
-        if t.allowed[key(action)]:
-            took, ttl = time.monotonic() - began, t.info.get("approval_ttl_seconds")
-            if type(ttl) is int and took > ttl - 1:
-                t.gap(f"an approval lasts {ttl} s here and the restart took {took:.1f} s, so nothing shows whether an unused yes survives it")
-                continue
+        took, ttl = time.monotonic() - began, t.info.get("approval_ttl_seconds")
+        if type(ttl) is int and took > ttl - 1:
+            t.gap(f"an approval lasts {ttl} s here and the restart took {took:.1f} s, so nothing shows whether an unused yes survives it")
+        elif t.allowed[key(action)]:
             raise Broken(f"a yes given before the restart was lost ({reply.get('code')})")
     for action in t.actions:
         t.expect()

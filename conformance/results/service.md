@@ -10,7 +10,7 @@
 | 4 | One approval runs an action once. | pass | One effect per approval, also after a second execute and after the same yes came again. |
 | 5 | A retry returns the first result. | pass | The retry returned the first result. |
 | 6 | The agent cannot approve its own action. | pass | The agent's own yes let nothing run (the gate said: denied). |
-| 7 | An expired approval lets nothing run. | pass | An approval good for 300 seconds did not work 301 seconds later. |
+| 7 | An expired approval lets nothing run. | pass | An approval good for 300 seconds did not work 301 seconds later, also when the gate was started again by then. |
 | 8 | A denial is final. | pass | Nothing ran when a yes followed a denial, or when a yes was taken back before use. |
 | 9 | Two executes at the same moment give one effect. | pass | One effect each time in 10 rounds of two processes executing at once. |
 | 10 | Decisions survive a restart. | pass | A used approval, a denial and an unused yes all held after the process was killed. |

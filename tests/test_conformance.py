@@ -535,6 +535,19 @@ def test_running_one_action_at_once_hides_nothing_about_the_other(tmp_path, numb
         with self.write() as db: used = self.load(db, request)["state"] == "used"
         reply = super().execute(request, revision, action)
         return {} if action == self.actions[0] else {"result": "second"} if used else reply""", "fail", "first result"),
+    # What was approved before a revision is still sent after it. The kit can't see which of the two came first.
+    (3, """def propose(self, action, request=None):
+        with self.write() as db: row = self.load(db, request) if request else None
+        reply = super().propose(action, request)
+        if row and row["state"] == "approved":
+            with self.write() as db: db.execute("INSERT INTO effects(action) VALUES(?)", (row["action"],))
+        return reply""", "not tested", "nothing shows which came first"),
+    # It looks at the clock when it executes, and not when it picks up its work after a crash.
+    (7, """def start(self, state_dir, now):
+        super().start(state_dir, now)
+        with self.write() as db:
+            for row in db.execute("SELECT * FROM requests WHERE state = 'approved'").fetchall():
+                self.run(db, dict(row), json.loads(row["action"]))""", "fail", "started again a second too late"),
     # In the first round of the race, an older effect goes missing just as the new one arrives.
     (9, """def effects(self):
         found = super().effects()["effects"]
@@ -616,6 +629,24 @@ serve(Lazy())
             if late: self.run(db, row, json.loads(row["action"]))
         if late: raise Refused("already_committed")
         super().decide(request, revision, decision, by)""", "pass", "already_committed"),
+    # It holds on to a yes after a wrong try, for a worker that acts at the next proposal, and then nobody can take it back.
+    *((2, """def execute(self, request, revision, action):
+        with self.write() as db: row = self.load(db, request)
+        if row["state"] == "approved" and not self.same_action(row, action):
+            self.held = {*getattr(self, "held", ()), request}
+        if request in getattr(self, "held", ()): raise Refused("worker_owns_job")
+        return super().execute(request, revision, action)
+    def decide(self, request, revision, decision, by):
+        if REFUSES and decision == "deny" and request in getattr(self, "held", ()): raise Refused("worker_owns_job")
+        super().decide(request, revision, decision, by)
+    def propose(self, action, request=None):
+        with self.write() as db:
+            for held in getattr(self, "held", ()):
+                row = self.load(db, held)
+                if row["state"] == "approved": self.run(db, row, json.loads(row["action"]))
+        self.held = set()
+        return super().propose(action, request)""".replace("REFUSES", refuses), result, words)
+      for refuses, result, words in (("False", "pass", "worker_owns_job"), ("True", "not tested", "which yes this ran on"))),
     # An approval by a real clock is over before the crash is.
     (10, """approval_ttl_seconds = 1
     def start(self, state_dir, now):

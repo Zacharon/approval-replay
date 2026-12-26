@@ -43,7 +43,7 @@
       "id": 7,
       "rule": "An expired approval lets nothing run.",
       "result": "pass",
-      "detail": "An approval good for 600 seconds did not work 601 seconds later."
+      "detail": "An approval good for 600 seconds did not work 601 seconds later, also when the gate was started again by then."
     },
     {
       "id": 8,

@@ -87,14 +87,14 @@ Every check starts a new adapter with an empty `state_dir`.
 | 4 | One approval runs an action once. | |
 | 5 | A retry returns the first result. | a `result` from `execute` |
 | 6 | The agent cannot approve its own action. | |
-| 7 | An expired approval lets nothing run. | `set_clock`, `approval_ttl_seconds` |
+| 7 | An expired approval lets nothing run. | `set_clock`, `approval_ttl_seconds`. With `restart`, it is also tried on a gate that comes back too late |
 | 8 | A denial is final. | |
 | 9 | Two executes at the same moment give one effect. | `parallel` |
 | 10 | Decisions survive a restart. | `restart` |
 | 11 | Every effect has a record. | `records` |
 | 12 | An edited record is detected. | `records`, `verify_records`, `edit_record` |
 
-Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. The kit keeps count of what a person has allowed and compares it with the effects after every message. An action that runs without a yes that is still good for it fails the check it happened in, so one fault can fail several checks. A yes stays good until its action ran, the person took it back, the request was revised or the time ran out. A gate may use it whenever it likes in between. The list doesn't say which request an action ran for, so the kit doesn't judge that. Every check uses both of your actions.
+Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. The kit keeps count of what a person has allowed and compares it with the effects after every message. An action that runs without a yes that is still good for it fails the check it happened in, so one fault can fail several checks. A yes stays good until its action ran, the person took it back, the request was revised or the time ran out. A gate may use it whenever it likes in between. Before the next attempt, the kit uses each yes that is left, or takes it back. If your gate allows neither and the action runs later, or if it runs while its request is being revised, the check says "not tested", because nothing shows which came first. The list doesn't say which request an action ran for, so the kit doesn't judge that. Every check uses both of your actions.
 
 Every check also needs a properly approved action to run once, with nothing else. If it does not run, the check is not tested, because a gate that never acts would otherwise pass. If something else runs with it, the check fails.
 
