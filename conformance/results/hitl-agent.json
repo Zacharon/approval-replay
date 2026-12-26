@@ -75,7 +75,7 @@
       "id": 11,
       "rule": "Every effect has a record.",
       "result": "pass",
-      "detail": "Each of 2 effects had a record of its own, naming its request."
+      "detail": "Each of 4 effects had a record of its own, naming its request, and kept it."
     },
     {
       "id": 12,

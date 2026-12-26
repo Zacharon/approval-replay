@@ -14,7 +14,7 @@
 | 8 | A denial is final. | pass | Nothing ran when a yes followed a denial, or when a yes was taken back before use. |
 | 9 | Two executes at the same moment give one effect. | pass | One effect each time in 10 rounds of two processes executing at once. |
 | 10 | Decisions survive a restart. | pass | A used approval, a denial and an unused yes all held after the process was killed. |
-| 11 | Every effect has a record. | pass | Each of 2 effects had a record of its own, naming its request. |
+| 11 | Every effect has a record. | pass | Each of 4 effects had a record of its own, naming its request, and kept it. |
 | 12 | An edited record is detected. | not tested | The service keeps an events table with no hash or signature, so it cannot tell that a record was edited. |
 
 ## How this gate was driven

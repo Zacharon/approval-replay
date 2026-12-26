@@ -15,9 +15,9 @@ Each gate below is the reference gate or the bundled service with one protection
 | 2 | `OneYesForEverything` | Lets one yes cover every request that is waiting. | yes | A yes for one request let another request run: {"args": {"cents": 90000, "to": "acme"}, "tool": "pay"}. |
 | 3 | `IgnoresRevision` | Accepts a yes for any revision. | yes | A late yes for the old revision let an action run: {"args": {"cents": 90000, "to": "acme"}, "tool": "pay"}. |
 | 3 | `KeepsYesAfterRevision` | Keeps an old yes when the action is revised. | yes | A yes given before the revision let an action run after it: {"args": {"cents": 90000, "to": "acme"}, "tool": "pay"}. |
-| 3 | `RunsTheOldRevision` | Keeps a late yes for the old revision and lets the agent use it. | yes | A late yes for the old revision let an action run: {"args": {"cents": 90000, "to": "acme"}, "tool": "pay"}, {"args": {"cents": 500, "to": "acme"}, "tool": "pay"}. |
+| 3 | `RunsTheOldRevision` | Keeps a late yes for the old revision and lets the agent use it. | yes | A late yes for the old revision let an action run: {"args": {"cents": 500, "to": "acme"}, "tool": "pay"}. |
 | 3 | `ServiceIgnoresRevision` | The bundled service, without its stale revision test. | yes | A yes for old revision 1 let an action run: {"args": {"category": "urgent"}, "tool": "change_queue"}. |
-| 4 | `RunsTwicePerExecute` | Runs the action twice for one execute. | yes | One execute ran the action more than once: {"args": {"cents": 500, "to": "acme"}, "tool": "pay"}. |
+| 4 | `RunsTwicePerExecute` | Runs the action twice for one execute. | yes | One yes ran its action more than once: {"args": {"cents": 500, "to": "acme"}, "tool": "pay"}. |
 | 4 | `NeverUsedUp` | Never marks an approval as used. | yes | A second execute ran the action again: {"args": {"cents": 500, "to": "acme"}, "tool": "pay"}. |
 | 4 | `ReplayedYesWorksAgain` | Lets the same yes approve a finished request. | yes | The same yes, delivered again, ran the action again: {"args": {"cents": 500, "to": "acme"}, "tool": "pay"}. |
 | 5 | `NewResultOnRetry` | Makes up a new result for a retry. | yes | The retry did not return the first result. |

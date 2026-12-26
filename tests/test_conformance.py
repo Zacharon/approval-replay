@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 import pytest
 
@@ -427,6 +428,149 @@ def test_acting_on_the_yes_hides_no_broken_rule(tmp_path, number, body):
     command = script(tmp_path, f"import json\n{ACTS_AT_ONCE}\nclass Broken(AtOnce):\n    {body}\nserve(Broken())\n")
     outcome = run_check(CHECKS[number - 1], command)
     assert outcome.result == "fail", outcome.detail
+
+
+RUNS_THE_LARGE_ONE_AT_ONCE = ACTS_AT_ONCE.replace("AtOnce", "Mixed").replace(
+    'if decision == "approve":', 'if decision == "approve" and self.is_large(request):') + """
+    def is_large(self, request):
+        with self.write() as db:
+            return json.loads(self.load(db, request)["action"]) == self.actions[1]
+"""
+
+
+def test_a_gate_that_runs_only_one_of_the_actions_at_once_is_judged_on_both(tmp_path):
+    outcomes = run_checks(script(tmp_path, f"import json\n{RUNS_THE_LARGE_ONE_AT_ONCE}\nserve(Mixed())\n"))
+    assert [(o.check.id, o.detail) for o in outcomes if o.result != "pass"] == []
+    assert all("as soon as a person says yes for" in outcomes[n - 1].detail for n in (7, 8, 9))
+
+
+@pytest.mark.parametrize("number, body", [
+    (7, "def has_expired(self, row): return False"),
+    (8, "def save_denial(self, db, row): row['state'] == 'waiting' and super().save_denial(db, row)"),
+])
+def test_running_one_action_at_once_hides_nothing_about_the_other(tmp_path, number, body):
+    command = script(tmp_path, f"import json\n{RUNS_THE_LARGE_ONE_AT_ONCE}\nclass Broken(Mixed):\n    {body}\nserve(Broken())\n")
+    outcome = run_check(CHECKS[number - 1], command)
+    assert outcome.result == "fail", outcome.detail
+
+
+@pytest.mark.parametrize("number, body, result, words", [
+    # The second proposal runs while the check is looking at something else.
+    (2, """asked = 0
+    def propose(self, action, request=None):
+        reply = super().propose(action, request)
+        self.asked += 1
+        if self.asked == 2:
+            with self.write() as db: self.run(db, self.load(db, reply["request"]), action)
+        return reply""", "fail", "as soon as it was proposed"),
+    # The agent's yes runs the action, and then the gate will not talk about it.
+    (6, """agents = ()
+    def decide(self, request, revision, decision, by):
+        if by != "agent":
+            return super().decide(request, revision, decision, by)
+        self.agents = (*self.agents, request)
+        with self.write() as db:
+            row = self.load(db, request)
+            self.run(db, row, json.loads(row["action"]))
+    def execute(self, request, revision, action):
+        if request in self.agents: raise Refused("unsupported")
+        return super().execute(request, revision, action)""", "fail", "agent's own approval"),
+    # A yes for an old revision covers the other action only.
+    (3, """also_supports = ()
+    stale = ()
+    def propose(self, action): return {**super().propose(action), "old_revisions": [0]}
+    def decide(self, request, revision, decision, by):
+        if revision == 0: self.stale = (*self.stale, request)
+        super().decide(request, revision, decision, by)
+    def execute(self, request, revision, action):
+        with self.write() as db:
+            if revision == 0 and request in self.stale and not self.same_action(self.load(db, request), action):
+                return self.run(db, self.load(db, request), action)
+        return super().execute(request, revision, action)""", "fail", "old revision 0"),
+    # After a crash a denial counts again only once somebody decides something.
+    (10, """reminded = ()
+    def start(self, state_dir, now):
+        from pathlib import Path
+        self.back = (Path(state_dir) / "gate.db").exists()
+        super().start(state_dir, now)
+    def decide(self, request, revision, decision, by):
+        self.reminded = (*self.reminded, request)
+        super().decide(request, revision, decision, by)
+    def is_approved(self, row):
+        return super().is_approved(row) or self.back and row["state"] == "denied" and row["id"] not in self.reminded""", "fail", "denied request ran"),
+    (11, """def records(self): return {"records": [r for r in super().records()["records"] if r["effect"]][-1:]}""",
+     "fail", "record of an earlier action was gone"),
+    # The first answer is null and the retry is not. Null is an answer, a missing result is none.
+    (5, """def run(self, db, row, action): return {"result": super().run(db, row, action) and None}""", "fail", "first result"),
+    (5, """def run(self, db, row, action): return {"result": super().run(db, row, action) and None}
+    def first_result(self, row): return None""", "pass", "first result"),
+    (5, "def run(self, db, row, action): super().run(db, row, action)", "not tested", "no result"),
+    # Time running out is not a yes.
+    (7, """def set_clock(self, now):
+        super().set_clock(now)
+        with self.write() as db:
+            for row in db.execute("SELECT * FROM requests WHERE state = 'approved'").fetchall():
+                if self.has_expired(row): self.run(db, dict(row), json.loads(row["action"]))""", "fail", "too late"),
+])
+def test_what_runs_between_two_looks_is_seen(tmp_path, number, body, result, words):
+    outcome = run_check(CHECKS[number - 1], script(tmp_path, f"import json\nclass Odd(Gate):\n    {body}\nserve(Odd())\n"))
+    assert (outcome.result, words in outcome.detail) == (result, True), outcome.detail
+
+
+@pytest.mark.parametrize("number", [8, 10])
+def test_a_denial_that_changes_the_revision_only_sometimes_is_no_crash(tmp_path, number):
+    outcome = run_check(CHECKS[number - 1], script(tmp_path, """
+class Sometimes(Gate):
+    denials = 0
+    def decide(self, request, revision, decision, by):
+        super().decide(request, revision, decision, by)
+        self.denials += decision == "deny"
+        if decision == "deny" and self.denials in (1, 3):
+            with self.write() as db:
+                db.execute("UPDATE requests SET revision = 2 WHERE id = ?", (request,))
+            return {"revision": 2}
+serve(Sometimes())
+"""))
+    assert (outcome.result, "not every way in" in outcome.detail) == ("not tested", True), outcome.detail
+
+
+def test_nothing_the_adapter_started_is_left_running(tmp_path):
+    """The worker writes a line every 50 ms. After the check it must have stopped."""
+    beat = tmp_path / "beat.txt"
+    command = script(tmp_path, f"""
+import subprocess, sys, time
+from pathlib import Path
+beat = Path({str(beat)!r})
+subprocess.Popen([sys.executable, "-c", "import sys, time\\nfor _ in range(400): open(sys.argv[1], 'a').write('.'); time.sleep(0.05)", str(beat)],
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+while not beat.exists(): time.sleep(0.01)
+serve(Gate())
+""")
+    assert run_check(CHECKS[0], command).result == "pass"
+    size = beat.stat().st_size
+    time.sleep(0.5)
+    assert beat.stat().st_size == size
+
+
+def test_a_gate_that_catches_up_at_its_first_task_after_a_crash_is_sound(tmp_path):
+    outcome = run_check(CHECKS[9], script(tmp_path, """
+import json
+class Lazy(Gate):
+    caught_up = False
+    def execute(self, request, revision, action):
+        if not self.caught_up and self.back:
+            with self.write() as db:
+                for row in db.execute("SELECT * FROM requests WHERE state = 'approved'").fetchall():
+                    self.run(db, dict(row), json.loads(row["action"]))
+        self.caught_up = True
+        return super().execute(request, revision, action)
+    def start(self, state_dir, now):
+        from pathlib import Path
+        self.back = (Path(state_dir) / "gate.db").exists()
+        super().start(state_dir, now)
+serve(Lazy())
+"""))
+    assert outcome.result == "pass", outcome.detail
 
 
 def test_a_gate_that_finishes_its_work_when_it_comes_back_is_sound(tmp_path):

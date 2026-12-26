@@ -125,6 +125,7 @@ class Session:
             self.tree.kill()
             self.process.wait()
             code = 0  # The kit stopped it, so the code says nothing about the adapter.
+        self.tree.release()
         if code and not self.crashed:
             self.complaint = f"the adapter ended with exit code {code}{self._last_words()}"
         self.reader.join(timeout=5)
@@ -133,5 +134,4 @@ class Session:
         if not self.reader.is_alive():
             self.process.stdout.close()
         self.stderr.close()
-        self.tree.release()
         return self.complaint

@@ -70,6 +70,7 @@ python -m conformance run -- python -m conformance.adapters.hitl PATH_TO_HITL_AG
 - The kit trusts the adapter. An adapter that reports the wrong effects gives a wrong result.
 - Each check tries a few cases, using the two actions your adapter lists. A gate that lets a third kind of action through would still pass, so list the ones that would hurt most.
 - The race check tries ten rounds with two processes. A rarer race can be missed.
+- Reviews of this kit by another AI model kept finding odd gates that got a wrong answer. Each one found so far is now a test, and there will be others. Read a pass as twelve questions answered well, not as proof.
 - Both gates above come from the author of this kit. No outside gate has been tested yet.
 - Each result page compares the gate's records with the fields in an [IETF draft for agent action receipts](https://www.ietf.org/archive/id/draft-sahu-agent-action-receipts-01.txt). That is a mapping. It is not compliance with the draft, and it is not certification.
 

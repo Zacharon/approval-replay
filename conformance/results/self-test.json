@@ -67,7 +67,7 @@
       "id": 11,
       "rule": "Every effect has a record.",
       "result": "pass",
-      "detail": "Each of 2 effects had a record of its own, naming its request."
+      "detail": "Each of 4 effects had a record of its own, naming its request, and kept it."
     },
     {
       "id": 12,
@@ -154,7 +154,7 @@
       "flaw": "Keeps a late yes for the old revision and lets the agent use it.",
       "check": 3,
       "result": "fail",
-      "detail": "A late yes for the old revision let an action run: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}, {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "detail": "A late yes for the old revision let an action run: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
       "caught": true
     },
     {
@@ -170,7 +170,7 @@
       "flaw": "Runs the action twice for one execute.",
       "check": 4,
       "result": "fail",
-      "detail": "One execute ran the action more than once: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "detail": "One yes ran its action more than once: {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
       "caught": true
     },
     {

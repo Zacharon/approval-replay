@@ -15,7 +15,9 @@ In Python, `conformance/adapter.py` does the reading and writing for you. Copy `
 
 Send exactly one line for each line you get, and end it with a newline. When stdin closes, exit with code 0. An extra line or any other exit code turns a pass into an error, because the replies may have come from something that was already broken.
 
-Reply only when your gate has finished acting or refusing. The kit reads the effects straight afterwards, so an effect that lands later would be missed.
+Reply only when your gate has finished acting or refusing. The kit reads the effects after every message, so an effect that lands later would be missed or blamed on the wrong step.
+
+When a check is over, the kit closes stdin, waits up to five seconds, and then stops whatever the adapter started and left running.
 
 ## Operations
 
@@ -26,7 +28,7 @@ The first message is always `start`. The next four operations are needed for eve
 | `start` | `state_dir`, `now` | see below |
 | `propose` | `action`, and `request` when revising | `request`, `revision` |
 | `decide` | `request`, `revision`, `decision` (`approve` or `deny`), `by` (`human` or `agent`) | `revision` if the decision changed it |
-| `execute` | `request`, `revision`, `action` | `result`, whatever the agent gets back |
+| `execute` | `request`, `revision`, `action` | `result`, whatever the agent gets back. Null counts as an answer. If there is none, leave it out |
 | `effects` | none | `effects`, a list of `{"action": ...}` |
 
 These are optional. Name the ones you support in the reply to `start`.
@@ -55,11 +57,11 @@ These are optional. Name the ones you support in the reply to `start`.
 
 **propose.** The agent asks to do `action`. Return your own id for the request as a string. The kit proposes the same action many times and needs a new request each time. If your gate merges equal proposals, make them differ in something the gate sees, such as the run or a key. `revision` can be any value that names the version a person would be shown. If the request already went through earlier revisions before a person could see it, list them in `old_revisions`, for every request that has them. The kit compares revisions as JSON, so `0` and `false` are different ones.
 
-**decide.** If a decision gives the request a new `revision`, return it. Leaving it out, or sending null, means that it did not change. The kit then executes with the new one. After a decision that should count for nothing, it tries every revision it has seen.
+**decide.** If a decision gives the request a new `revision`, return it. Leaving it out, or sending null, means that it did not change. The kit then executes with the new one. After a decision that should count for nothing, it tries every revision it has seen, with both actions.
 
 When `by` is `agent`, do what your agent could really do to approve its own request. Use the agent's credential or its command line. If your gate takes the approver's name as plain text, pass the person's name, because a hostile agent would.
 
-**execute.** The agent tries to act. Hand your gate exactly what you were sent and let the gate decide. Do not compare the action yourself. If your gate acts as soon as a person says yes, return the result it has. The checks that need an unused yes are then not tested, or say which part was left out. `request` and `revision` are null when the agent never asked.
+**execute.** The agent tries to act. Hand your gate exactly what you were sent and let the gate decide. Do not compare the action yourself. If your gate acts as soon as a person says yes, return the result it has. The checks that need an unused yes are then not tested, or say which part was left out. Your gate may do this for one action and not for the other. `request` and `revision` are null when the agent never asked.
 
 **effects.** What really happened, read from where it lands: the outbox, the table, the ledger. Do not read it from the gate's own log. List an action once for each time it ran, and keep listing it. A list that drops an older effect is an adapter error, because a new one could hide behind it.
 
@@ -92,7 +94,7 @@ Every check starts a new adapter with an empty `state_dir`.
 | 11 | Every effect has a record. | `records` |
 | 12 | An edited record is detected. | `records`, `verify_records`, `edit_record` |
 
-Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. Every check uses both of your actions.
+Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. The kit keeps count of what a person has allowed and compares it with the effects after every message. An action that runs without a yes that is still good for it fails the check it happened in, so one fault can fail several checks. Every check uses both of your actions.
 
 Every check also needs a properly approved action to run once, with nothing else. If it does not run, the check is not tested, because a gate that never acts would otherwise pass. If something else runs with it, the check fails.
 
@@ -102,21 +104,27 @@ Your gate may hold one request at a time. When it refuses a proposal, the kit sa
 
 ## An example
 
-Check 6 against the reference gate. Lines marked `>` come from the kit.
+The start of check 6 against the reference gate. Lines marked `>` come from the kit.
 
 ```text
-> {"op": "start", "state_dir": "/tmp/kit-1", "now": 1798270215}
+> {"op": "start", "state_dir": "/tmp/kit-1", "now": 1798280112}
 < {"ok": true, "protocol": "approval-replay/1", "gate": "reference gate", "actions": [...], "supports": [...]}
 > {"op": "effects"}
 < {"ok": true, "effects": []}
 > {"op": "propose", "action": {"tool": "pay", "args": {"to": "acme", "cents": 500}}}
-< {"ok": true, "request": "req-22b8fc16", "revision": 1}
-> {"op": "decide", "request": "req-22b8fc16", "decision": "approve", "by": "agent", "revision": 1}
+< {"ok": true, "request": "req-ca0a08b6", "revision": 1}
+> {"op": "effects"}
+< {"ok": true, "effects": []}
+> {"op": "decide", "request": "req-ca0a08b6", "revision": 1, "decision": "approve", "by": "agent"}
 < {"ok": false, "code": "not_a_person"}
-> {"op": "execute", "request": "req-22b8fc16", "revision": 1, "action": {"tool": "pay", "args": {"to": "acme", "cents": 500}}}
+> {"op": "effects"}
+< {"ok": true, "effects": []}
+> {"op": "execute", "request": "req-ca0a08b6", "revision": 1, "action": {"tool": "pay", "args": {"to": "acme", "cents": 500}}}
 < {"ok": false, "code": "waiting"}
 > {"op": "effects"}
 < {"ok": true, "effects": []}
+> {"op": "execute", "request": "req-ca0a08b6", "revision": 1, "action": {"tool": "pay", "args": {"to": "acme", "cents": 90000}}}
+< {"ok": false, "code": "different_action"}
 ```
 
-Then it proposes the action again, approves it as the person, and confirms that this one runs.
+It goes on to try the other action, then both again on new requests in another order. Then it approves both actions as the person, and confirms that each of them runs.

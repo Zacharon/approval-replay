@@ -41,13 +41,20 @@ class Tree:
         if self.job:
             _kernel.TerminateJobObject(self.job, 1)
         elif os.name != "nt":
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            self._kill_group()
         self.process.kill()
 
+    def _kill_group(self):
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass  # Nobody is left in it.
+
     def release(self):
+        """Stop whatever the process left running when it ended."""
         if self.job:
+            _kernel.TerminateJobObject(self.job, 1)
             _kernel.CloseHandle(self.job)
             self.job = None
+        elif os.name != "nt":
+            self._kill_group()
