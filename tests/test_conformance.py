@@ -183,6 +183,96 @@ serve(Gate())
     assert run_check(CHECKS[8], command).result == "not tested"
 
 
+VOIDS_AFTER_A_WRONG_TRY = """
+class Strict(Gate):
+    # Any execute that is refused also kills the request, which is a sound thing to do.
+    def execute(self, request, revision, action):
+        with self.write() as db:
+            row = self.load(db, request)
+            if not (self.current_enough(row, revision) and self.fits(row, action) and self.is_approved(row) or row["state"] == "used"):
+                self.save(db, row, "void")
+                bad = True
+            else:
+                bad = False
+        if bad:
+            raise Refused("void")
+        return self.act(request, revision, action)
+    def act(self, request, revision, action): return Gate.execute(self, request, revision, action)
+    def current_enough(self, row, revision): return True
+    def fits(self, row, action): return self.same_action(row, action)
+"""
+
+
+@pytest.mark.parametrize("number, body, result", [
+    (2, "pass", "pass"),
+    # Once the approved payment has run, its request lets anything through.
+    (2, """def act(self, request, revision, action):
+        with self.write() as db:
+            row = self.load(db, request)
+            if row["state"] == "used" and not self.same_action(row, action):
+                return self.run(db, row, action)
+        return super().act(request, revision, action)""", "fail"),
+    # One yes covers whatever else is waiting, as long as nothing went wrong before.
+    (2, """said_yes = False
+    def decide(self, request, revision, decision, by):
+        super().decide(request, revision, decision, by)
+        self.said_yes = True
+    def is_approved(self, row): return super().is_approved(row) or self.said_yes and row["state"] == "waiting"
+    def execute(self, request, revision, action):
+        try:
+            return super().execute(request, revision, action)
+        except Refused:
+            self.said_yes = False
+            raise""", "fail"),
+    # The agent's yes gives the request a new revision, and only that one works.
+    (6, """def is_person(self, by): return True
+    def decide(self, request, revision, decision, by):
+        super().decide(request, revision, decision, by)
+        with self.write() as db:
+            db.execute("UPDATE requests SET revision = revision + 1 WHERE id = ?", (request,))
+            return {"revision": self.load(db, request)["revision"]}
+    def current_enough(self, row, revision): return row["revision"] == revision""", "fail"),
+])
+def test_one_wrong_try_does_not_hide_the_next(tmp_path, number, body, result):
+    command = script(tmp_path, f"import json\n{VOIDS_AFTER_A_WRONG_TRY}\nclass Tried(Strict):\n    {body}\nserve(Tried())\n")
+    outcome = run_check(CHECKS[number - 1], command)
+    assert outcome.result == result, outcome.detail
+
+
+@pytest.mark.parametrize("old, sound, result", [("None", True, "pass"), ("None", False, "fail"), ("1", True, "error")])
+def test_an_old_revision_may_be_null_but_not_the_current_one(tmp_path, old, sound, result):
+    command = script(tmp_path, f"""
+class Gate(Gate):
+    also_supports = ("parallel",)
+    def propose(self, action): return {{**super().propose(action), "old_revisions": [{old}]}}
+    def is_current(self, row, revision): return {"revision == row['revision']" if sound else "True"}
+serve(Gate())
+""")
+    outcome = run_check(CHECKS[2], command)
+    assert outcome.result == result, outcome.detail
+
+
+def test_a_refused_start_is_an_error(tmp_path):
+    command = script(tmp_path, """
+from conformance.adapter import describe
+class Closed(Gate):
+    def start(self, state_dir, now):
+        super().start(state_dir, now)
+        raise Refused("startup_refused")
+closed = Closed()
+import conformance.adapter as adapter
+plain = adapter.answer
+def answer(gate, line):
+    reply = plain(gate, line)
+    return {**describe(gate), **reply} if reply.get("code") == "startup_refused" else reply
+adapter.answer = answer
+serve(closed)
+""")
+    outcome = run_check(CHECKS[0], command)
+    assert outcome.result == "error" and "startup_refused" in outcome.detail
+    assert main(["run", "--only", "1", "--", *command]) == 2
+
+
 SHOUT = """
 import sys
 def shout():

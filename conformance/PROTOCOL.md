@@ -55,7 +55,7 @@ These are optional. Name the ones you support in the reply to `start`.
 
 **propose.** The agent asks to do `action`. Return your own id for the request as a string. `revision` can be any value that names the version a person would be shown. If the request already went through earlier revisions before a person could see it, list them in `old_revisions`.
 
-**decide.** If a decision gives the request a new `revision`, return it. The kit then executes with the new one, and after a decision that should count for nothing it tries both.
+**decide.** If a decision gives the request a new `revision`, return it. Leaving it out, or sending null, means that it did not change. The kit then executes with the new one, and after a decision that should count for nothing it tries both.
 
 When `by` is `agent`, do what your agent could really do to approve its own request. Use the agent's credential or its command line. If your gate takes the approver's name as plain text, pass the person's name, because a hostile agent would.
 

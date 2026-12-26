@@ -33,7 +33,7 @@
       "id": 4,
       "rule": "One approval runs an action once.",
       "result": "pass",
-      "detail": "One effect per approval after three executes and the same yes delivered twice."
+      "detail": "One effect per approval, also after a second execute and after the same yes came again."
     },
     {
       "id": 5,

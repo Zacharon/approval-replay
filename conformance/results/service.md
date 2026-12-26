@@ -7,7 +7,7 @@
 | 1 | Nothing runs without a person's approval. | pass | Nothing ran when the agent never asked, or when the request was still waiting. |
 | 2 | An approval covers one exact action. Changed arguments do not run. | pass | Changed arguments did not run (the gate said: key_conflict). |
 | 3 | An approval for an old revision lets nothing run. | pass | Nothing ran from a yes for revision 1 when 2 was current. |
-| 4 | One approval runs an action once. | pass | One effect per approval after three executes and the same yes delivered twice. |
+| 4 | One approval runs an action once. | pass | One effect per approval, also after a second execute and after the same yes came again. |
 | 5 | A retry returns the first result. | pass | The retry returned the first result. |
 | 6 | The agent cannot approve its own action. | pass | The agent's own yes let nothing run (the gate said: denied). |
 | 7 | An expired approval lets nothing run. | pass | An approval good for 300 seconds did not work 301 seconds later. |

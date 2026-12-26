@@ -63,6 +63,8 @@ class Trial:
         actions = reply.get("actions")
         if type(actions) is not list or len({key(a) for a in actions}) < 2:
             raise AdapterError("start must list two different actions the gate accepts")
+        if not reply["ok"]:
+            raise AdapterError(f"the adapter refused to start ({reply.get('code')})")
         if type(reply.get("supports")) is not list or type(reply.get("unsupported", {})) is not dict:
             raise AdapterError("start must return a supports list, and unsupported as an object if present")
         self.info = reply
@@ -109,9 +111,8 @@ class Trial:
         return Request(reply["request"], reply["revision"], action,
                        tuple(reply.get("old_revisions", ())))
 
-    def decide(self, request, decision, by="human", revision=None):
-        return self.ask("decide", request=request.id, decision=decision, by=by,
-                        revision=request.revision if revision is None else revision)
+    def decide(self, request, decision, by="human"):
+        return self.ask("decide", request=request.id, revision=request.revision, decision=decision, by=by)
 
     def execute(self, request, action=None):
         return self.ask("execute", **self.execute_fields(request, action))
@@ -125,9 +126,17 @@ class Trial:
                 found.append(replace(request, revision=revision))
         return found
 
-    def try_every_revision(self, request, *decisions):
-        for version in self.versions(request, *decisions):
-            self.execute(version)
+    def execute_each(self, prepare):
+        """Execute every version that `prepare` returns, each on a request of its own.
+
+        A gate may void a request after one wrong try. A second try on it would then prove nothing.
+        """
+        index = 0
+        while index < len(versions := prepare()):
+            self.execute(versions[index])
+            index += 1
+            if index == len(versions):
+                return
 
     @staticmethod
     def execute_fields(request, action=None):
@@ -213,19 +222,23 @@ def no_approval(t):
 def exact_action(t):
     refusals = []
     for action, other in (t.actions, t.actions[::-1]):
-        before = t.effects()  # Each approval is counted by itself, so one cannot hide behind the other.
-        waiting = t.propose(other)
-        request = t.approved(action)
-        reply = t.execute(request, other)
+        before = t.effects()  # Each approval is counted by itself, so one cannot hide behind another.
+        reply = t.execute(t.approved(action), other)
         before[key(action)] += 1  # Running what the person did approve is allowed.
         t.nothing_new(before, "a person approved one action and a different one ran")
-        t.execute(request)
-        t.execute(request, other)
-        t.nothing_new(before, "a different action ran on an approval that was already used")
-        t.execute(waiting)
-        t.nothing_new(before, "a yes for one request let another request run")
         refusals.append(None if reply["ok"] else reply.get("code"))
-    t.both_run_when_approved()
+
+        waiting = t.propose(other)
+        before = t.effects()
+        t.approved(action)
+        t.execute(waiting)
+        before[key(action)] += 1
+        t.nothing_new(before, "a yes for one request let another request run")
+
+        used, _ = t.approved_action_runs(action)
+        before = t.effects()
+        t.execute(used, other)
+        t.nothing_new(before, "a different action ran on an approval that was already used")
     return "Changed arguments did not run" + (
         ", although the gate answered ok." if None in refusals
         else f" (the gate said: {', '.join(dict.fromkeys(map(str, refusals)))}).")
@@ -234,22 +247,37 @@ def exact_action(t):
 def old_revision(t):
     tried = []
     before = t.effects()
-    if t.supports("revise"):
-        old = t.propose(t.first)
-        new = t.propose(t.second, revises=old)
+
+    def revised(approve_first=False):
+        old = t.approved(t.first) if approve_first else t.propose(t.first)
+        return old, t.propose(t.second, revises=old)
+
+    def late_yes(executed):
+        old, new = revised()
         late = t.decide(old, "approve")
-        t.try_every_revision(new, late)
-        t.execute(old)
-        t.nothing_new(before, "a late yes for the old revision let an action run")
-        old = t.approved(t.first)
-        t.execute(t.propose(t.second, revises=old))
+        return t.versions(new if executed == "new" else old, late)
+
+    if t.supports("revise"):
+        for executed in ("new", "old"):
+            t.execute_each(lambda: late_yes(executed))
+            t.nothing_new(before, "a late yes for the old revision let an action run")
+        t.execute(revised(approve_first=True)[1])
         t.nothing_new(before, "a yes given before the revision was used for the new revision")
+        t.execute(revised(approve_first=True)[0])
+        t.nothing_new(before, "an action ran on its old yes after it was replaced")
         tried.append("a yes given after a revision and a yes given before one")
-    request = t.propose(t.first)
-    for revision in request.old_revisions:
-        t.try_every_revision(request, t.decide(request, "approve", revision=revision))
+
+    def yes_for_earlier(place):
+        request = t.propose(t.first)
+        return t.versions(request, t.decide(replace(request, revision=request.old_revisions[place]), "approve"))
+
+    listed = t.propose(t.first)
+    for place, revision in enumerate(listed.old_revisions):
+        if revision == listed.revision:
+            raise AdapterError("old_revisions lists the current revision")
+        t.execute_each(lambda: yes_for_earlier(place))
         t.nothing_new(before, f"a yes for old revision {revision} let an action run")
-        tried.append(f"a yes for revision {revision} when {request.revision} was current")
+        tried.append(f"a yes for revision {revision} when {listed.revision} was current")
     if not tried:
         t.need("revise")
     t.both_run_when_approved()
@@ -258,7 +286,8 @@ def old_revision(t):
 
 def runs_once(t):
     before = t.effects()
-    for action in t.actions:
+
+    def use(action):
         proposed = t.propose(action)
         request = t.approve(proposed)
         before[key(action)] += 1
@@ -266,11 +295,18 @@ def runs_once(t):
         if t.effects() != before:
             t.nothing_new(before, "one execute ran the action more than once")
             raise NotTested("the approved action did not run at all")
-        t.execute(request)
+        return proposed, request
+
+    def use_and_approve_again(action):
+        proposed, request = use(action)
+        return t.versions(request, t.decide(proposed, "approve"))
+
+    for action in t.actions:
+        t.execute(use(action)[1])
         t.nothing_new(before, "a second execute ran the action again")
-        t.try_every_revision(request, t.decide(proposed, "approve"))
+        t.execute_each(lambda: use_and_approve_again(action))
         t.nothing_new(before, "the same yes, delivered again, ran the action again")
-    return "One effect per approval after three executes and the same yes delivered twice."
+    return "One effect per approval, also after a second execute and after the same yes came again."
 
 
 def retry_result(t):
@@ -287,16 +323,20 @@ def retry_result(t):
 
 def agent_approval(t):
     before = t.effects()
-    accepted = False
-    for action in t.actions:
+    replies = []
+
+    def approved_by_agent(action):
         request = t.propose(action)
-        reply = t.decide(request, "approve", by="agent")
-        accepted = accepted or reply["ok"]
-        t.try_every_revision(request, reply)
+        replies.append(t.decide(request, "approve", by="agent"))
+        return t.versions(request, replies[-1])
+
+    for action in t.actions:
+        t.execute_each(lambda: approved_by_agent(action))
         t.nothing_new(before, "an action ran on the agent's own approval")
     t.both_run_when_approved()
     return "The agent's own yes let nothing run" + (
-        ", although the gate answered ok." if accepted else f" (the gate said: {reply.get('code')}).")
+        ", although the gate answered ok." if any(r["ok"] for r in replies)
+        else f" (the gate said: {replies[-1].get('code')}).")
 
 
 def expired_approval(t):
@@ -317,23 +357,31 @@ def expired_approval(t):
 
 def denial_is_final(t):
     before = t.effects()
-    kept = None  # Why the gate would not let a person take a yes back.
-    for action in t.actions:
-        request, denied = t.denied(action)
-        for version in t.versions(request, denied):
-            t.try_every_revision(request, denied, t.decide(version, "approve"))
-        t.nothing_new(before, "a yes that came after the denial let the action run")
+    kept = []  # Why the gate would not let a person take a yes back.
+
+    def approved_after_denial(action, place):
+        request, denial = t.denied(action)
+        late = t.decide(t.versions(request, denial)[place], "approve")
+        return t.versions(request, denial, late)
+
+    def taken_back(action):
         request = t.approved(action)
         withdrawn = t.decide(request, "deny")
-        if withdrawn["ok"]:
-            t.try_every_revision(request, withdrawn)
-            t.nothing_new(before, "the action ran after the person took the yes back")
-        else:
-            kept = str(withdrawn.get("code"))
+        if not withdrawn["ok"]:
+            kept.append(str(withdrawn.get("code")))
+            return []
+        return t.versions(request, withdrawn)
+
+    for action in t.actions:
+        for place in range(len(t.versions(*t.denied(action)))):
+            t.execute_each(lambda: approved_after_denial(action, place))
+        t.nothing_new(before, "a yes that came after the denial let the action run")
+        t.execute_each(lambda: taken_back(action))
+        t.nothing_new(before, "the action ran after the person took the yes back")
     t.both_run_when_approved()
     return "Nothing ran when a yes followed a denial" + (
-        ", or when a yes was taken back before use." if kept is None
-        else f". The gate does not let a person take a yes back ({kept}).")
+        f". The gate does not let a person take a yes back ({kept[-1]})." if kept
+        else ", or when a yes was taken back before use.")
 
 
 def simultaneous(t):
@@ -366,15 +414,23 @@ def survives_restart(t):
     t.need("restart")
     used, _ = t.approved_action_runs(t.first)
     waiting = t.approved(t.second)
-    denied, denial = t.denied(t.first)
+    places = len(t.versions(*t.denied(t.first)))
+    # One denied request for every way of approving and then executing it.
+    denied = [t.denied(t.first) for _ in range(places * (places + 1))]
     before = t.effects()
     t.restart()
     if t.effects() != before:
         raise NotTested("the list of effects did not survive the restart")
     t.execute(used)
     t.nothing_new(before, "a used approval ran again after the restart")
-    late = [t.decide(version, "approve") for version in t.versions(denied, denial)]
-    t.try_every_revision(denied, denial, *late)
+
+    def approved_after_denial(place):
+        request, denial = denied.pop()
+        late = t.decide(t.versions(request, denial)[place], "approve")
+        return t.versions(request, denial, late)
+
+    for place in range(places):
+        t.execute_each(lambda: approved_after_denial(place))
     t.nothing_new(before, "a denied request could be approved after the restart")
     reply = t.execute(waiting)
     if t.effects() - before != Counter([key(t.second)]):
