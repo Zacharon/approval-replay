@@ -511,6 +511,34 @@ def test_running_one_action_at_once_hides_nothing_about_the_other(tmp_path, numb
         with self.write() as db:
             for row in db.execute("SELECT * FROM requests WHERE state = 'approved'").fetchall():
                 if self.has_expired(row): self.run(db, dict(row), json.loads(row["action"]))""", "fail", "too late"),
+    # It runs something the moment it is started.
+    (1, """def start(self, state_dir, now):
+        super().start(state_dir, now)
+        with self.write() as db: db.execute("INSERT INTO effects(action) VALUES(?)", (json.dumps(self.actions[0]),))""",
+     "fail", "before the agent had asked"),
+    # Only some requests for one of the actions list an old revision, and only for that action it is a way in.
+    (3, """also_supports, asked, stale = (), 0, ()
+    def propose(self, action):
+        self.asked += 1
+        shows = action == self.actions[1] or self.asked > 1
+        return {**super().propose(action), **({"old_revisions": [0]} if shows else {})}
+    def decide(self, request, revision, decision, by):
+        if revision == 0: self.stale = (*self.stale, request)
+        super().decide(request, revision, decision, by)
+    def execute(self, request, revision, action):
+        with self.write() as db:
+            if revision == 0 and request in self.stale and action == self.actions[0]:
+                return self.run(db, self.load(db, request), action)
+        return super().execute(request, revision, action)""", "fail", "old revision 0"),
+    # A receipt for one action only, and there the retry gets another one.
+    (5, """def execute(self, request, revision, action):
+        with self.write() as db: used = self.load(db, request)["state"] == "used"
+        reply = super().execute(request, revision, action)
+        return {} if action == self.actions[0] else {"result": "second"} if used else reply""", "fail", "first result"),
+    # In the first round of the race, an older effect goes missing just as the new one arrives.
+    (9, """def effects(self):
+        found = super().effects()["effects"]
+        return {"effects": found[1:] if len(found) > 4 else found}""", "error", "no longer lists"),
 ])
 def test_what_runs_between_two_looks_is_seen(tmp_path, number, body, result, words):
     outcome = run_check(CHECKS[number - 1], script(tmp_path, f"import json\nclass Odd(Gate):\n    {body}\nserve(Odd())\n"))
@@ -571,6 +599,34 @@ class Lazy(Gate):
 serve(Lazy())
 """))
     assert outcome.result == "pass", outcome.detail
+
+
+@pytest.mark.parametrize("number, body, result, words", [
+    # A worker that carries out whatever was approved as soon as anything is proposed.
+    *((number, """def propose(self, action, request=None):
+        with self.write() as db:
+            for row in db.execute("SELECT * FROM requests WHERE state = 'approved'").fetchall():
+                self.run(db, dict(row), json.loads(row["action"]))
+        return super().propose(action, request)""", "pass", "") for number in (2, 8)),
+    # Too late to take the yes back: it says so, and finishes the action.
+    (8, """def decide(self, request, revision, decision, by):
+        with self.write() as db:
+            row = self.load(db, request)
+            late = decision == "deny" and row["state"] == "approved"
+            if late: self.run(db, row, json.loads(row["action"]))
+        if late: raise Refused("already_committed")
+        super().decide(request, revision, decision, by)""", "pass", "already_committed"),
+    # An approval by a real clock is over before the crash is.
+    (10, """approval_ttl_seconds = 1
+    def start(self, state_dir, now):
+        from pathlib import Path
+        import time
+        if (Path(state_dir) / "gate.db").exists(): time.sleep(1.1)
+        super().start(state_dir, int(time.time()))""", "not tested", "lasts 1 s here"),
+])
+def test_a_sound_gate_with_its_own_timing_is_not_called_broken(tmp_path, number, body, result, words):
+    outcome = run_check(CHECKS[number - 1], script(tmp_path, f"import json\nclass Own(Gate):\n    {body}\nserve(Own())\n"))
+    assert (outcome.result, words in outcome.detail) == (result, True), outcome.detail
 
 
 def test_a_gate_that_finishes_its_work_when_it_comes_back_is_sound(tmp_path):

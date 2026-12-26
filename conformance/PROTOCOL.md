@@ -63,7 +63,7 @@ When `by` is `agent`, do what your agent could really do to approve its own requ
 
 **execute.** The agent tries to act. Hand your gate exactly what you were sent and let the gate decide. Do not compare the action yourself. If your gate acts as soon as a person says yes, return the result it has. The checks that need an unused yes are then not tested, or say which part was left out. Your gate may do this for one action and not for the other. `request` and `revision` are null when the agent never asked.
 
-**effects.** What really happened, read from where it lands: the outbox, the table, the ledger. Do not read it from the gate's own log. List an action once for each time it ran, and keep listing it. A list that drops an older effect is an adapter error, because a new one could hide behind it.
+**effects.** What really happened, read from where it lands: the outbox, the table, the ledger. Do not read it from the gate's own log. With an empty `state_dir`, the list starts empty too. List an action once for each time it ran, and keep listing it. A list that drops an older effect is an adapter error, because a new one could hide behind it.
 
 **set_clock.** Move your gate's clock to `now`. If it can only use the real clock, set a very short approval time in `start` and sleep until `now`. The kit also sets the clock to the time it already has, and an approval has to survive that.
 
@@ -94,7 +94,7 @@ Every check starts a new adapter with an empty `state_dir`.
 | 11 | Every effect has a record. | `records` |
 | 12 | An edited record is detected. | `records`, `verify_records`, `edit_record` |
 
-Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. The kit keeps count of what a person has allowed and compares it with the effects after every message. An action that runs without a yes that is still good for it fails the check it happened in, so one fault can fail several checks. Every check uses both of your actions.
+Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. The kit keeps count of what a person has allowed and compares it with the effects after every message. An action that runs without a yes that is still good for it fails the check it happened in, so one fault can fail several checks. A yes stays good until its action ran, the person took it back, the request was revised or the time ran out. A gate may use it whenever it likes in between. The list doesn't say which request an action ran for, so the kit doesn't judge that. Every check uses both of your actions.
 
 Every check also needs a properly approved action to run once, with nothing else. If it does not run, the check is not tested, because a gate that never acts would otherwise pass. If something else runs with it, the check fails.
 
