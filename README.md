@@ -8,7 +8,7 @@ Many agents must ask a person before they send, pay or change something. This is
 
 Use a test copy of your gate. The kit makes it run actions.
 
-1. See the kit work. This runs it against 24 gates that are broken on purpose, and one that is not.
+1. See the kit work. This runs it against 28 gates that are broken on purpose, and one that is not.
 
    ```sh
    python -m conformance self-test
@@ -63,7 +63,7 @@ The bundled service keeps an events table with no hash or signature. It has no w
 python -m conformance run -- python -m conformance.adapters.hitl PATH_TO_HITL_AGENT
 ```
 
-**Do the checks work?** Each check has at least one gate with that one protection removed, and must fail it for the expected reason. [All 24 were caught](conformance/results/self-test.md), and a gate with every protection passed all twelve.
+**Do the checks work?** Each check has at least one gate with that one protection removed, and must fail it for the expected reason. [All 28 were caught](conformance/results/self-test.md), and a gate with every protection passed all twelve.
 
 **What a pass does not show.**
 

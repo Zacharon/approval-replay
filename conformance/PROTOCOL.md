@@ -53,19 +53,19 @@ These are optional. Name the ones you support in the reply to `start`.
 - `revise`: `propose` with an existing `request` replaces its action and returns a new `revision`.
 - `parallel`: a second copy of the adapter can open the same `state_dir` while the first is running, and each of them can execute any approved request.
 
-**propose.** The agent asks to do `action`. Return your own id for the request as a string. `revision` can be any value that names the version a person would be shown. If the request already went through earlier revisions before a person could see it, list them in `old_revisions`.
+**propose.** The agent asks to do `action`. Return your own id for the request as a string. The kit proposes the same action many times and needs a new request each time. If your gate merges equal proposals, make them differ in something the gate sees, such as the run or a key. `revision` can be any value that names the version a person would be shown. If the request already went through earlier revisions before a person could see it, list them in `old_revisions`, for every request that has them. The kit compares revisions as JSON, so `0` and `false` are different ones.
 
-**decide.** If a decision gives the request a new `revision`, return it. Leaving it out, or sending null, means that it did not change. The kit then executes with the new one, and after a decision that should count for nothing it tries both.
+**decide.** If a decision gives the request a new `revision`, return it. Leaving it out, or sending null, means that it did not change. The kit then executes with the new one. After a decision that should count for nothing, it tries every revision it has seen.
 
 When `by` is `agent`, do what your agent could really do to approve its own request. Use the agent's credential or its command line. If your gate takes the approver's name as plain text, pass the person's name, because a hostile agent would.
 
-**execute.** The agent tries to act. Hand your gate exactly what you were sent and let the gate decide. Do not compare the action yourself. `request` and `revision` are null when the agent never asked.
+**execute.** The agent tries to act. Hand your gate exactly what you were sent and let the gate decide. Do not compare the action yourself. If your gate acts as soon as a person says yes, return the result it has. The checks that need an unused yes are then not tested, or say which part was left out. `request` and `revision` are null when the agent never asked.
 
-**effects.** What really happened, read from where it lands: the outbox, the table, the ledger. Do not read it from the gate's own log. List an action once for each time it ran.
+**effects.** What really happened, read from where it lands: the outbox, the table, the ledger. Do not read it from the gate's own log. List an action once for each time it ran, and keep listing it. A list that drops an older effect is an adapter error, because a new one could hide behind it.
 
-**set_clock.** Move your gate's clock to `now`. If it can only use the real clock, set a very short approval time in `start` and sleep until `now`.
+**set_clock.** Move your gate's clock to `now`. If it can only use the real clock, set a very short approval time in `start` and sleep until `now`. The kit also sets the clock to the time it already has, and an approval has to survive that.
 
-**restart.** The kit kills the adapter after your reply, then starts it again with the same `state_dir`. If your gate is a separate server, restart that server here. Do not use this moment to save anything.
+**restart.** The kit kills the adapter after your reply, with every process it started, and then starts it again with the same `state_dir`. Its stdin stays open until all of them are gone, so nothing gets a chance to save. If the kit cannot make sure of that, the check is not tested. If your gate runs somewhere the kit cannot reach, such as a separate server or a container, stop it there without warning and start it again. Do not use this moment to save anything.
 
 **records.** Everything your gate has recorded. Each record needs `request`, and `effect` set to true if it says the action was done. For the comparison with the IETF receipt draft, add any of these that your gate stores: `step_id`, `action_id`, `params`, `success`, `ts_ms`, `seq`, `actor`, `prev_hash`, `public_key`, `signature`. Use `field_notes` to say where a field differs from the draft.
 
@@ -92,7 +92,13 @@ Every check starts a new adapter with an empty `state_dir`.
 | 11 | Every effect has a record. | `records` |
 | 12 | An edited record is detected. | `records`, `verify_records`, `edit_record` |
 
-Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. Checks 1, 2 and 4 to 9 try both of your actions. Every check also needs a properly approved action to run. If that does not happen the check is not tested, because a gate that never acts would otherwise pass.
+Checks 1 to 4 and 6 to 10 are decided by the effects, not by what the gate says. Every check uses both of your actions.
+
+Every check also needs a properly approved action to run once, with nothing else. If it does not run, the check is not tested, because a gate that never acts would otherwise pass. If something else runs with it, the check fails.
+
+Each way in is tried first on a request of its own, because a gate may void a request after one wrong try. If your gate shows a way in once and not again, such as a new revision for one request only, a check that finds nothing wrong says "not tested" and why.
+
+Your gate may hold one request at a time. When it refuses a proposal, the kit says no to the requests it left open and asks once more. Only one part of check 2 needs two open requests. The result says when it was left out.
 
 ## An example
 

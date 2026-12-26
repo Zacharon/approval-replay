@@ -8,6 +8,9 @@ import subprocess
 import tempfile
 from threading import Thread
 
+from conformance.process import Tree
+
+CRASH_WAIT = 10  # seconds for the output of a killed adapter to end
 KIT_ROOT = str(Path(__file__).resolve().parent.parent)
 
 
@@ -30,14 +33,15 @@ class Session:
         if os.path.dirname(program):
             program = os.path.abspath(program)  # Windows does not start a relative path with "/".
         try:
-            self.process = subprocess.Popen(
-                [program, *command[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=self.stderr, env=child_environment())
+            self.tree = Tree([program, *command[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=self.stderr, env=child_environment())
         except OSError as exc:
             self.stderr.close()
             raise AdapterError(f"could not start {command[0]}: {exc.strerror or exc}") from exc
+        self.process = self.tree.process
         self.lines = Queue()
         self.complaint = None
+        self.crashed = False
         self.reader = Thread(target=self._read, daemon=True)
         self.reader.start()
 
@@ -92,27 +96,36 @@ class Session:
         lines = self.stderr.read().decode("utf-8", "replace").strip().splitlines()
         return f": {lines[-1]}" if lines else ""
 
-    def close(self, hard=False):
-        """End this process. `hard` stops it without warning, the way a crash would.
+    def crash(self):
+        """Stop the adapter without warning. Returns whether it is certain that it had no chance to save anything.
+
+        Its stdin is still open here. Its output ends only when every process that could write to
+        it is gone, so then none of them can have seen stdin close.
+        """
+        self.tree.kill()
+        self.reader.join(timeout=CRASH_WAIT)
+        self.crashed = not self.reader.is_alive()
+        return self.crashed
+
+    def close(self):
+        """End this process.
 
         Returns a complaint if the adapter sent more than it was asked for, or ended by itself with
         an exit code other than 0. Its replies may then have come from something already broken.
         """
         if self.stderr.closed:
             return self.complaint
-        if hard:
-            self.process.kill()
         try:
-            self.process.stdin.close()  # An adapter behind a wrapper sees this and exits.
+            self.process.stdin.close()
         except OSError:
             pass
         try:
             code = self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            self.process.kill()
+            self.tree.kill()
             self.process.wait()
             code = 0  # The kit stopped it, so the code says nothing about the adapter.
-        if code and not hard:
+        if code and not self.crashed:
             self.complaint = f"the adapter ended with exit code {code}{self._last_words()}"
         self.reader.join(timeout=5)
         if not self.lines.empty() and (line := self.lines.get()) is not None:
@@ -120,4 +133,5 @@ class Session:
         if not self.reader.is_alive():
             self.process.stdout.close()
         self.stderr.close()
+        self.tree.release()
         return self.complaint

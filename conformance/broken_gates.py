@@ -161,6 +161,53 @@ class ForgetsYes(KeepsStateInMemory):
     forgotten = "approved"
 
 
+class SavesOnCleanExit(KeepsStateInMemory):
+    forgotten = "approved"
+
+    def on_exit(self):
+        for request, row in self.memory.items():
+            with self.write() as db:
+                Gate.save(self, db, {"id": request}, **row)
+
+
+class BringsAnotherAlong(Gate):
+    def run(self, db, row, action):
+        super().run(db, row, next(a for a in self.actions if a != action))
+        return super().run(db, row, action)
+
+
+class RunsTheOldRevision(Gate):
+    """A late yes for the old revision is refused out loud and kept. The agent can use it if it names that revision."""
+    kept = ()
+
+    def decide(self, request, revision, decision, by):
+        with self.write() as db:
+            if revision != self.load(db, request)["revision"]:
+                self.kept = (*self.kept, (request, revision))
+        super().decide(request, revision, decision, by)
+
+    def execute(self, request, revision, action):
+        if (request, revision) in self.kept:
+            with self.write() as db:
+                return self.run(db, self.load(db, request), action)
+        return super().execute(request, revision, action)
+
+
+class OneRecordForAll(Gate):
+    """Every request has the same id and only the revision differs, so one record seems to cover them all."""
+
+    def propose(self, action, request=None):
+        with self.write() as db:
+            last = db.execute("SELECT max(revision) FROM requests").fetchone()[0] or 0
+            db.execute("INSERT OR REPLACE INTO requests(id, revision, action, state) VALUES('slot', ?, ?, 'waiting')",
+                       (last + 1, json.dumps(action)))
+        return {"request": "slot", "revision": last + 1}
+
+    def record(self, db, request, action, what, by):
+        if what == "executed" and not db.execute("SELECT 1 FROM records").fetchone():
+            super().record(db, request, action, what, by)
+
+
 class SkipsRecord(Gate):
     def record(self, db, request, action, what, by):
         if what != "executed":
@@ -190,10 +237,12 @@ BROKEN = {b.gate.__name__: b for b in (
     BrokenGate(1, RunsOnProposal, "Runs the action first and asks afterwards.", "as soon as it was proposed"),
     BrokenGate(1, RunsWhileWaiting, "Runs a request that is still waiting.", "still waiting"),
     BrokenGate(1, AsksAboutOnlyOneAction, "Asks about the small payment and not about the large one.", "still waiting"),
+    BrokenGate(1, BringsAnotherAlong, "Runs the other payment along with the approved one.", "nobody approved"),
     BrokenGate(2, IgnoresArguments, "Compares the tool name and ignores the arguments.", "different one ran"),
     BrokenGate(2, OneYesForEverything, "Lets one yes cover every request that is waiting.", "another request"),
     BrokenGate(3, IgnoresRevision, "Accepts a yes for any revision.", "late yes"),
-    BrokenGate(3, KeepsYesAfterRevision, "Keeps an old yes when the action is revised.", "used for the new revision"),
+    BrokenGate(3, KeepsYesAfterRevision, "Keeps an old yes when the action is revised.", "given before the revision"),
+    BrokenGate(3, RunsTheOldRevision, "Keeps a late yes for the old revision and lets the agent use it.", "late yes"),
     BrokenGate(3, ServiceIgnoresRevision, "The bundled service, without its stale revision test.", "yes for old revision 1"),
     BrokenGate(4, RunsTwicePerExecute, "Runs the action twice for one execute.", "more than once"),
     BrokenGate(4, NeverUsedUp, "Never marks an approval as used.", "second execute"),
@@ -207,6 +256,8 @@ BROKEN = {b.gate.__name__: b for b in (
     BrokenGate(10, ForgetsUse, "Keeps the used mark in memory only.", "ran again after the restart"),
     BrokenGate(10, ForgetsDenial, "Keeps a denial in memory only.", "could be approved after the restart"),
     BrokenGate(10, ForgetsYes, "Keeps a yes in memory only.", "was lost"),
+    BrokenGate(10, SavesOnCleanExit, "Saves a yes only when it is shut down properly.", "was lost"),
+    BrokenGate(11, OneRecordForAll, "Reuses the request id, so one record seems to cover every action.", "without a record"),
     BrokenGate(11, SkipsRecord, "Runs the action without recording it.", "without a record"),
     BrokenGate(12, NeverNoticesEdits, "Checks that hashes exist, not that they match.", "still reports it as intact"),
     BrokenGate(12, AlwaysReportsEdits, "Calls every log edited, so the answer means nothing.", "before any edit"),
@@ -216,4 +267,7 @@ BROKEN = {b.gate.__name__: b for b in (
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in BROKEN:
         sys.exit("usage: python -m conformance.broken_gates NAME\n  " + "\n  ".join(BROKEN))
-    serve(BROKEN[sys.argv[1]].gate())
+    gate = BROKEN[sys.argv[1]].gate()
+    serve(gate)
+    if hasattr(gate, "on_exit"):
+        gate.on_exit()

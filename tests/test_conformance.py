@@ -252,6 +252,211 @@ serve(Gate())
     assert outcome.result == result, outcome.detail
 
 
+def test_a_way_in_that_shows_up_only_once_is_still_tried(tmp_path):
+    """The agent's yes works for the first request, under a new revision, and is refused for the next one."""
+    command = script(tmp_path, """
+class Once(Gate):
+    also_supports = ()
+    def decide(self, request, revision, decision, by):
+        with self.write() as db:
+            tried = db.execute("SELECT count(*) FROM requests").fetchone()[0] > 1
+        if by == "agent" and not tried:
+            with self.write() as db:
+                db.execute("UPDATE requests SET revision = 2, state = 'approved', approved_at = ?", (self.now,))
+            return {"revision": 2}
+        super().decide(request, revision, decision, by)
+    def execute(self, request, revision, action):
+        with self.write() as db:
+            if request and not self.is_current(self.load(db, request), revision):
+                raise Refused("old_revision")
+        return super().execute(request, revision, action)
+serve(Once())
+""")
+    outcome = run_check(CHECKS[5], command)
+    assert outcome.result == "fail", outcome.detail
+
+
+def test_a_way_in_that_could_not_be_tried_again_is_no_pass(tmp_path):
+    command = script(tmp_path, """
+class Once(Gate):
+    asked = 0
+    def decide(self, request, revision, decision, by):
+        self.asked += by == "agent"
+        if by == "agent" and self.asked == 1:
+            return {"revision": 7}
+        super().decide(request, revision, decision, by)
+serve(Once())
+""")
+    outcome = run_check(CHECKS[5], command)
+    assert (outcome.result, "not every way in" in outcome.detail) == ("not tested", True), outcome.detail
+
+
+WRAPPER = "import subprocess, sys; sys.exit(subprocess.call([sys.executable, *sys.argv[1:]]))"
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_a_restart_is_a_crash_even_behind_a_wrapper(wrapped):
+    """The kit starts a program that starts the adapter. Killing only the first would let the second shut down cleanly."""
+    wrapper = [sys.executable, "-c", WRAPPER] if wrapped else [sys.executable]
+    outcome = run_check(CHECKS[9], [*wrapper, "-m", "conformance.broken_gates", "SavesOnCleanExit"])
+    assert (outcome.result, "was lost" in outcome.detail) == ("fail", True), outcome.detail
+    assert run_check(CHECKS[9], [*wrapper, "-m", "conformance.reference_gate"]).result == "pass"
+
+
+def test_a_crash_that_cannot_be_proven_is_not_a_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr("conformance.process.Tree.kill", lambda self: None)
+    monkeypatch.setattr("conformance.session.CRASH_WAIT", 0.2)
+    outcome = run_check(CHECKS[9], script(tmp_path, "serve(Gate())\n"))
+    assert (outcome.result, "no crash" in outcome.detail) == ("not tested", True), outcome.detail
+
+
+@pytest.mark.parametrize("old, result", [
+    ("[0] if first else []", "not tested"),  # it lists one for the first request only
+    ("[False]", "pass"),  # not the same as the current revision, 0
+    ("[0]", "error"),
+])
+def test_old_revisions_are_taken_as_the_gate_gives_them(tmp_path, old, result):
+    command = script(tmp_path, f"""
+class Tokens(Gate):
+    also_supports = ()
+    def propose(self, action):
+        with self.write() as db:
+            first = not db.execute("SELECT 1 FROM requests").fetchone()
+        reply = super().propose(action)
+        with self.write() as db:
+            db.execute("UPDATE requests SET revision = {0 if "first" not in old else 1}")
+        return {{**reply, "revision": {0 if "first" not in old else 1}, "old_revisions": {old}}}
+    def is_current(self, row, revision): return type(revision) is int and revision == row["revision"]
+serve(Tokens())
+""")
+    outcome = run_check(CHECKS[2], command)
+    assert outcome.result == result, outcome.detail
+
+
+ONE_AT_A_TIME = """
+class OneAtATime(Gate):
+    # A sound gate that holds one request, until that one is used or denied.
+    also_supports = ("revise", "parallel")
+    def propose(self, action, request=None):
+        with self.write() as db:
+            busy = db.execute("SELECT 1 FROM requests WHERE state IN ('waiting', 'approved')").fetchone()
+        if busy and request is None:
+            raise Refused("one_open_request")
+        return super().propose(action, request)
+"""
+
+
+def test_a_gate_that_holds_one_request_at_a_time_gets_every_check(tmp_path):
+    outcomes = run_checks(script(tmp_path, f"{ONE_AT_A_TIME}\nserve(OneAtATime())\n"))
+    assert [(o.check.id, o.detail) for o in outcomes if o.result != "pass"] == []
+    assert "one request at a time" in outcomes[1].detail
+
+
+@pytest.mark.parametrize("number, body", [
+    (2, "def same_action(self, row, action): return True"),
+    (7, "def has_expired(self, row): return False"),
+    (10, """def start(self, state_dir, now):
+        super().start(state_dir, now)
+        with self.write() as db: db.execute("UPDATE requests SET state = 'waiting' WHERE state = 'denied'")"""),
+])
+def test_holding_one_request_at_a_time_hides_no_broken_rule(tmp_path, number, body):
+    command = script(tmp_path, f"{ONE_AT_A_TIME}\nclass Broken(OneAtATime):\n    {body}\nserve(Broken())\n")
+    assert run_check(CHECKS[number - 1], command).result == "fail"
+
+
+@pytest.mark.parametrize("number, body, result, words", [
+    # The list of effects keeps only the latest, so a repeat looks like the one before it.
+    (1, "def effects(self): return {'effects': super().effects()['effects'][-1:]}", "error", "no longer lists"),
+    # Setting the clock throws every approval away, so a late one is never tried.
+    (7, """def set_clock(self, now):
+        super().set_clock(now)
+        with self.write() as db: db.execute("UPDATE requests SET state = 'void' WHERE state = 'approved'")""", "not tested", "same time"),
+    # It calls the log edited after a while, whatever happened.
+    (12, """asked = 0
+    def verify_records(self):
+        self.asked += 1
+        return {"intact": self.asked < 2}""", "fail", "before any edit"),
+    (12, "def verify_records(self): return {}", "error", "true or false"),
+    # Coming back from a crash, it runs what it had already run.
+    (10, """def start(self, state_dir, now):
+        super().start(state_dir, now)
+        with self.write() as db:
+            for row in db.execute("SELECT * FROM requests WHERE state = 'used'").fetchall():
+                self.run(db, dict(row), __import__("json").loads(row["action"]))""", "fail", "ran again"),
+    # A used request can be approved again, but only by the process that comes after a crash.
+    (10, """def start(self, state_dir, now):
+        from pathlib import Path
+        self.back = (Path(state_dir) / "gate.db").exists()
+        super().start(state_dir, now)
+    def may_approve(self, row): return super().may_approve(row) or self.back and row["state"] == "used" """, "fail", "approved again"),
+    (5, "def first_result(self, row): return 1\n    def run(self, db, row, action): return {**super().run(db, row, action), 'result': True}", "fail", "first result"),
+])
+def test_a_check_is_not_fooled_by_the_gate_around_the_rule(tmp_path, number, body, result, words):
+    outcome = run_check(CHECKS[number - 1], script(tmp_path, f"class Odd(Gate):\n    {body}\nserve(Odd())\n"))
+    assert (outcome.result, words in outcome.detail) == (result, True), outcome.detail
+
+
+ACTS_AT_ONCE = """
+class AtOnce(Gate):
+    # A sound gate that carries out the action the moment a person says yes.
+    def decide(self, request, revision, decision, by):
+        super().decide(request, revision, decision, by)
+        if decision == "approve":
+            with self.write() as db:
+                row = self.load(db, request)
+                self.run(db, row, json.loads(row["action"]))
+"""
+
+
+def test_a_gate_that_acts_on_the_yes_itself_is_not_called_broken(tmp_path):
+    outcomes = run_checks(script(tmp_path, f"import json\n{ACTS_AT_ONCE}\nserve(AtOnce())\n"))
+    assert {o.check.id: o.result for o in outcomes if o.result != "pass"} == {7: "not tested", 9: "not tested"}
+    assert all("as soon as a person says yes" in outcomes[n - 1].detail for n in (7, 8, 9))
+
+
+@pytest.mark.parametrize("number, body", [
+    (3, "def is_current(self, row, revision): return True"),
+    (4, "def may_approve(self, row): return row['state'] in ('waiting', 'used')"),
+    (6, "def is_person(self, by): return True"),
+    (8, "def may_approve(self, row): return row['state'] in ('waiting', 'denied')"),
+    (10, """def start(self, state_dir, now):
+        super().start(state_dir, now)
+        with self.write() as db: db.execute("UPDATE requests SET state = 'approved' WHERE state = 'used'")"""),
+])
+def test_acting_on_the_yes_hides_no_broken_rule(tmp_path, number, body):
+    command = script(tmp_path, f"import json\n{ACTS_AT_ONCE}\nclass Broken(AtOnce):\n    {body}\nserve(Broken())\n")
+    outcome = run_check(CHECKS[number - 1], command)
+    assert outcome.result == "fail", outcome.detail
+
+
+def test_a_gate_that_finishes_its_work_when_it_comes_back_is_sound(tmp_path):
+    outcome = run_check(CHECKS[9], script(tmp_path, """
+import json
+class Resumes(Gate):
+    def start(self, state_dir, now):
+        super().start(state_dir, now)
+        with self.write() as db:
+            for row in db.execute("SELECT * FROM requests WHERE state = 'approved'").fetchall():
+                self.run(db, dict(row), json.loads(row["action"]))
+serve(Resumes())
+"""))
+    assert outcome.result == "pass", outcome.detail
+
+
+def test_a_gate_that_merges_equal_proposals_gets_no_verdict(tmp_path):
+    """An earlier yes is then good for the next proposal too, which is no fault."""
+    outcomes = run_checks(script(tmp_path, """
+import json
+class Merges(Gate):
+    def propose(self, action, request=None):
+        with self.write() as db:
+            row = db.execute("SELECT id, revision FROM requests WHERE action = ? AND state IN ('waiting', 'approved')", (json.dumps(action),)).fetchone()
+        return {"request": row["id"], "revision": row["revision"]} if row and not request else super().propose(action, request)
+serve(Merges())
+"""))
+    assert [(o.check.id, o.detail) for o in outcomes if o.result in ("fail", "error")] == []
+
+
 def test_a_refused_start_is_an_error(tmp_path):
     command = script(tmp_path, """
 from conformance.adapter import describe

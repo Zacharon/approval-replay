@@ -67,7 +67,7 @@
       "id": 11,
       "rule": "Every effect has a record.",
       "result": "pass",
-      "detail": "Each of 2 effects had a record naming its request."
+      "detail": "Each of 2 effects had a record of its own, naming its request."
     },
     {
       "id": 12,
@@ -110,6 +110,14 @@
       "caught": true
     },
     {
+      "gate": "BringsAnotherAlong",
+      "flaw": "Runs the other payment along with the approved one.",
+      "check": 1,
+      "result": "fail",
+      "detail": "A person approved one action, and with it something ran that nobody approved: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
       "gate": "IgnoresArguments",
       "flaw": "Compares the tool name and ignores the arguments.",
       "check": 2,
@@ -138,7 +146,15 @@
       "flaw": "Keeps an old yes when the action is revised.",
       "check": 3,
       "result": "fail",
-      "detail": "A yes given before the revision was used for the new revision: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "detail": "A yes given before the revision let an action run after it: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
+      "caught": true
+    },
+    {
+      "gate": "RunsTheOldRevision",
+      "flaw": "Keeps a late yes for the old revision and lets the agent use it.",
+      "check": 3,
+      "result": "fail",
+      "detail": "A late yes for the old revision let an action run: {\"args\": {\"cents\": 90000, \"to\": \"acme\"}, \"tool\": \"pay\"}, {\"args\": {\"cents\": 500, \"to\": \"acme\"}, \"tool\": \"pay\"}.",
       "caught": true
     },
     {
@@ -246,11 +262,27 @@
       "caught": true
     },
     {
+      "gate": "SavesOnCleanExit",
+      "flaw": "Saves a yes only when it is shut down properly.",
+      "check": 10,
+      "result": "fail",
+      "detail": "A yes given before the restart was lost (waiting).",
+      "caught": true
+    },
+    {
+      "gate": "OneRecordForAll",
+      "flaw": "Reuses the request id, so one record seems to cover every action.",
+      "check": 11,
+      "result": "fail",
+      "detail": "An action ran without a record of its own that says so.",
+      "caught": true
+    },
+    {
       "gate": "SkipsRecord",
       "flaw": "Runs the action without recording it.",
       "check": 11,
       "result": "fail",
-      "detail": "2 of 2 actions ran without a record that says so.",
+      "detail": "An action ran without a record of its own that says so.",
       "caught": true
     },
     {
