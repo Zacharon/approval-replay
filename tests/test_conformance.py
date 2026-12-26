@@ -668,6 +668,8 @@ serve(Lazy())
       for real, result, words in ((False, "pass", "an unused yes all held"), (True, "not tested", "lasts 1 s here"))),
     # A pass says so if the part with the restart was left out.
     (7, """def restart(self): raise Refused("unsupported")""", "pass", "not tried on a gate that comes back too late"),
+    (7, """@property
+    def restart(self): raise AttributeError""", "pass", "not tried on a gate that comes back too late, because the adapter does not support restart"),
 ])
 def test_a_sound_gate_with_its_own_timing_is_not_called_broken(tmp_path, number, body, result, words):
     outcome = run_check(CHECKS[number - 1], script(tmp_path, f"import json\nclass Own(Gate):\n    {body}\nserve(Own())\n"))

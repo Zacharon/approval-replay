@@ -516,13 +516,18 @@ def expired_approval(t):
     if len(t.at_once) == len(t.actions):
         raise NotTested(f"{t.acts_at_once()}, so no approval is left to expire")
     t.both_run_when_approved()
-    after = expired_during_restart(t, ttl) if t.supports("restart") else ""
+    after = expired_during_restart(t, ttl)
     return f"An approval good for {ttl} seconds did not work {ttl + 1} seconds later{after}" + (
         f". But {t.acts_at_once()}, so no approval for that is left to expire." if t.at_once else ".")
 
 
 def expired_during_restart(t, ttl):
     """What a gate picks up when it comes back needs the same look at the clock. Returns what to add to the report."""
+    left_out = ". It was not tried on a gate that comes back too late, because "
+    try:
+        t.need("restart")
+    except NotTested as exc:
+        return left_out + str(exc).rstrip(".")
     for action in t.actions:
         if key(action) in t.at_once:
             continue
@@ -533,7 +538,7 @@ def expired_during_restart(t, ttl):
         try:
             t.restart()
         except NotTested as exc:
-            return f". It was not tried on a gate that comes back too late, because {exc}"
+            return left_out + str(exc).rstrip(".")
         t.execute(request)
     return ", also when the gate was started again by then"
 
