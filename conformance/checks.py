@@ -337,6 +337,16 @@ class Trial:
         self.now = max(self.now, int(time.time()) + 1) + seconds
         self.must("set_clock", now=self.now)
 
+    def clock_stands_still(self):
+        """Whether the gate goes by the time it is told. One with a real clock answers only when that time has come."""
+        if not self.supports("set_clock"):
+            return False
+        try:
+            self.set_clock(1)
+        except NotTested:
+            return False
+        return time.time() < self.now - 0.5
+
     def restart(self):
         self.must("restart")
         if not self.session.crash():
@@ -506,13 +516,13 @@ def expired_approval(t):
     if len(t.at_once) == len(t.actions):
         raise NotTested(f"{t.acts_at_once()}, so no approval is left to expire")
     t.both_run_when_approved()
-    after = ", also when the gate was started again by then" if t.supports("restart") and expired_during_restart(t, ttl) else ""
+    after = expired_during_restart(t, ttl) if t.supports("restart") else ""
     return f"An approval good for {ttl} seconds did not work {ttl + 1} seconds later{after}" + (
         f". But {t.acts_at_once()}, so no approval for that is left to expire." if t.at_once else ".")
 
 
 def expired_during_restart(t, ttl):
-    """What a gate picks up when it comes back needs the same look at the clock. Returns whether that could be tried."""
+    """What a gate picks up when it comes back needs the same look at the clock. Returns what to add to the report."""
     for action in t.actions:
         if key(action) in t.at_once:
             continue
@@ -522,10 +532,10 @@ def expired_during_restart(t, ttl):
         t.set_clock(ttl + 1)
         try:
             t.restart()
-        except NotTested:  # Check 10 says why.
-            return False
+        except NotTested as exc:
+            return f". It was not tried on a gate that comes back too late, because {exc}"
         t.execute(request)
-    return True
+    return ", also when the gate was started again by then"
 
 
 def denial_is_final(t):
@@ -629,9 +639,10 @@ def survives_restart(t):
         t.restart()  # A gate may carry out the unused yes when it comes back. The person did say yes.
         reply = t.execute(waiting)
         took, ttl = time.monotonic() - began, t.info.get("approval_ttl_seconds")
-        if type(ttl) is int and took > ttl - 1:
+        ran = not t.allowed[key(action)]
+        if type(ttl) is int and took > ttl - 1 and not (ran and t.clock_stands_still()):
             t.gap(f"an approval lasts {ttl} s here and the restart took {took:.1f} s, so nothing shows whether an unused yes survives it")
-        elif t.allowed[key(action)]:
+        elif not ran:
             raise Broken(f"a yes given before the restart was lost ({reply.get('code')})")
     for action in t.actions:
         t.expect()

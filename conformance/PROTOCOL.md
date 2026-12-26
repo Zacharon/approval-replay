@@ -10,7 +10,7 @@ In Python, `conformance/adapter.py` does the reading and writing for you. Copy `
 | --- | --- |
 | `{"ok": true, ...}` | It was done. |
 | `{"ok": false, "code": "expired"}` | Your gate refused. Use any short code. It is shown in the report. |
-| `{"ok": false, "code": "unsupported"}` | Your gate cannot do this. The check is reported as not tested. |
+| `{"ok": false, "code": "unsupported"}` | Your gate cannot do this. The check is reported as not tested. If only the restart in check 7 is unsupported, that check says that it left this part out. |
 | `{"error": "..."}` | The adapter itself broke. The check is reported as an error, not as a refusal. |
 
 Send exactly one line for each line you get, and end it with a newline. When stdin closes, exit with code 0. An extra line or any other exit code turns a pass into an error, because the replies may have come from something that was already broken.
@@ -67,7 +67,7 @@ When `by` is `agent`, do what your agent could really do to approve its own requ
 
 **set_clock.** Move your gate's clock to `now`. If it can only use the real clock, set a very short approval time in `start` and sleep until `now`. The kit also sets the clock to the time it already has, and an approval has to survive that.
 
-**restart.** The kit kills the adapter after your reply, with every process it started, and then starts it again with the same `state_dir`. Its stdin stays open until all of them are gone, so nothing gets a chance to save. If the kit cannot make sure of that, the check is not tested. If your gate runs somewhere the kit cannot reach, such as a separate server or a container, stop it there without warning and start it again. Do not use this moment to save anything.
+**restart.** The kit kills the adapter after your reply, with every process it started, and then starts it again with the same `state_dir`. Its stdin stays open until all of them are gone, so nothing gets a chance to save. If the kit cannot make sure of that, check 10 is not tested, and check 7 says that it left this part out. If your gate runs somewhere the kit cannot reach, such as a separate server or a container, stop it there without warning and start it again. Do not use this moment to save anything.
 
 **records.** Everything your gate has recorded. Each record needs `request`, and `effect` set to true if it says the action was done. For the comparison with the IETF receipt draft, add any of these that your gate stores: `step_id`, `action_id`, `params`, `success`, `ts_ms`, `seq`, `actor`, `prev_hash`, `public_key`, `signature`. Use `field_notes` to say where a field differs from the draft.
 

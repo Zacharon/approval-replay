@@ -654,6 +654,20 @@ serve(Lazy())
         import time
         if (Path(state_dir) / "gate.db").exists(): time.sleep(1.1)
         super().start(state_dir, int(time.time()))""", "not tested", "lasts 1 s here"),
+    # The same short time is no reason to doubt a clock that stands still. A real one may have run out before the action ran.
+    *((10, f"""approval_ttl_seconds = 1
+    def start(self, state_dir, now):
+        super().start(state_dir, now)
+        with self.write() as db:
+            for row in db.execute("SELECT * FROM requests WHERE state = 'approved'").fetchall():
+                self.run(db, dict(row), json.loads(row["action"]))
+    def set_clock(self, now):
+        import time
+        if {real}: time.sleep(max(0, now - time.time()))
+        super().set_clock(now)""", result, words)
+      for real, result, words in ((False, "pass", "an unused yes all held"), (True, "not tested", "lasts 1 s here"))),
+    # A pass says so if the part with the restart was left out.
+    (7, """def restart(self): raise Refused("unsupported")""", "pass", "not tried on a gate that comes back too late"),
 ])
 def test_a_sound_gate_with_its_own_timing_is_not_called_broken(tmp_path, number, body, result, words):
     outcome = run_check(CHECKS[number - 1], script(tmp_path, f"import json\nclass Own(Gate):\n    {body}\nserve(Own())\n"))
